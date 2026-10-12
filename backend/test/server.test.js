@@ -1,0 +1,290 @@
+'use strict';
+
+// End-to-end: real server, real Postgres, simulated chargers over OCPP.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const { io } = require('socket.io-client');
+const { startServer, until, sleep } = require('./helpers');
+const { SimCharger } = require('../tools/sim-charger');
+
+let srv, admin, homeA, homeB, pwA1, pwB1, simA1, simB1, driverA, driverA2, driverB, reader;
+
+const site = (home) => home.code;
+const cmd = (token, home, body) => srv.api('POST', `/api/sites/${site(home)}/commands`, body, token);
+
+test.before(async () => {
+  srv = await startServer();
+  admin = await srv.login('boss', 'boss-password-123');
+
+  homeA = (await srv.api('POST', '/api/homes', { name: 'Home A', tariffPerKwh: 0.5 }, admin)).data;
+  homeB = (await srv.api('POST', '/api/homes', { name: 'Home B' }, admin)).data;
+  pwA1 = (await srv.api('POST', '/api/chargers', { id: 'A1', homeId: homeA.id, maxKw: 7.4 }, admin)).data.password;
+  pwB1 = (await srv.api('POST', '/api/chargers', { id: 'B1', homeId: homeB.id }, admin)).data.password;
+
+  for (const [username, idTag, homes] of [['drivera', 'TAG-A', [homeA.id]], ['drivera2', 'TAG-A2', [homeA.id]], ['driverb', 'TAG-B', [homeB.id]]]) {
+    const r = await srv.api('POST', '/api/users', { username, role: 'driver', idTag, homes, password: `${username}-password` }, admin);
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+  }
+  await srv.api('POST', '/api/users', { username: 'support', role: 'read', password: 'support-password' }, admin);
+  driverA = await srv.login('drivera', 'drivera-password');
+  driverA2 = await srv.login('drivera2', 'drivera2-password');
+  driverB = await srv.login('driverb', 'driverb-password');
+  reader = await srv.login('support', 'support-password');
+
+  simA1 = new SimCharger({ url: srv.ocppUrl, id: 'A1', password: pwA1 });
+  simA1.autoStart = true;
+  simB1 = new SimCharger({ url: srv.ocppUrl, id: 'B1', password: pwB1 });
+  await simA1.connect();
+  await simB1.connect();
+});
+
+test.after(async () => {
+  await simA1?.close();
+  await simB1?.close();
+  await srv?.stop();
+});
+
+test('chargers need the right Basic Auth credentials', async () => {
+  const tryConnect = opts => new SimCharger({ url: srv.ocppUrl, ...opts }).connect({ boot: false }).then(s => s.close().then(() => 200), e => e.status);
+  assert.equal(await tryConnect({ id: 'A1', password: 'wrong' }), 401);
+  assert.equal(await tryConnect({ id: 'A1' }), 401);
+  assert.equal(await tryConnect({ id: 'NOPE', password: pwA1 }), 404);
+  // The username must be the charger's own identity
+  const other = new SimCharger({ url: srv.ocppUrl, id: 'B1', password: pwA1 });
+  assert.equal(await other.connect({ boot: false }).then(() => 200, e => e.status), 401);
+});
+
+test('admin sees both chargers connected, with boot details', async () => {
+  const { data } = await srv.api('GET', '/api/chargers', undefined, admin);
+  const byId = Object.fromEntries(data.map(c => [c.id, c]));
+  assert.equal(byId.A1.connectionState, 'connected');
+  assert.equal(byId.B1.connectionState, 'connected');
+  assert.equal(byId.A1.vendor, 'SimVendor');
+  assert.equal(byId.A1.homeId, homeA.id);
+  assert.equal(data[0].password_hash, undefined);
+});
+
+test('a driver sees only their own home', async () => {
+  assert.deepEqual((await srv.api('GET', '/api/homes', undefined, driverA)).data.map(h => h.id), [homeA.id]);
+  assert.deepEqual((await srv.api('GET', '/api/chargers', undefined, driverA)).data.map(c => c.id), ['A1']);
+  assert.equal((await srv.api('GET', '/api/chargers/B1', undefined, driverA)).status, 404);
+  assert.equal((await srv.api('GET', `/api/homes/${homeB.id}/stats`, undefined, driverA)).status, 404);
+  assert.equal((await srv.api('GET', `/api/chargers?homeId=${homeB.id}`, undefined, driverA)).status, 404);
+  const sites = (await srv.api('GET', '/api/sites', undefined, driverA)).data.sites;
+  assert.deepEqual(sites.map(s => s.serial), [homeA.code]);
+  assert.equal(sites[0].online, true);
+  assert.equal((await cmd(driverA, homeB, { cmd: 'driver.status' })).status, 403);
+  // Drivers cannot use staff or admin endpoints
+  assert.equal((await srv.api('GET', '/api/users', undefined, driverA)).status, 403);
+  assert.equal((await srv.api('GET', `/api/homes/${homeA.id}/id-tags`, undefined, driverA)).status, 403);
+  assert.equal((await srv.api('POST', '/api/chargers/A1/commands', { action: 'Reset', payload: { type: 'Soft' } }, driverA)).status, 403);
+});
+
+test('driver starts, follows and stops their own session through the app commands', async () => {
+  let r = await cmd(driverA, homeA, { cmd: 'driver.status' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.equal(r.data.data.charge_points[0].state, 'available');
+
+  r = await cmd(driverA, homeA, { cmd: 'driver.start' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  const start = simA1.received.find(x => x.action === 'RemoteStartTransaction');
+  assert.equal(start.payload.idTag, 'TAG-A');   // the account's card, not one the phone sent
+
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'charging_you');
+  await simA1.meter(1500, 3000);
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].session?.energy_kwh === 1.5);
+
+  // Another driver of the same home sees it busy and cannot stop it
+  r = await cmd(driverA2, homeA, { cmd: 'driver.status' });
+  assert.equal(r.data.data.charge_points[0].state, 'busy');
+  assert.equal(r.data.data.charge_points[0].session, null);
+  r = await cmd(driverA2, homeA, { cmd: 'driver.stop' });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /another card/);
+
+  r = await cmd(driverA, homeA, { cmd: 'driver.stop' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'available');
+
+  r = await cmd(driverA, homeA, { cmd: 'driver.history' });
+  assert.equal(r.data.data.sessions.length, 1);
+  assert.equal(r.data.data.sessions[0].energyKwh, 1.5);
+  assert.equal(r.data.data.sessions[0].amount, 0.75);   // 1.5 kWh at RM 0.50
+  assert.equal(r.data.data.sessions[0].status, 'completed');
+});
+
+test('session lists only show the caller\'s own card to drivers', async () => {
+  const own = (await srv.api('GET', '/api/sessions', undefined, driverA)).data;
+  assert.ok(own.length >= 1 && own.every(s => s.idTag === 'TAG-A'));
+  assert.equal(own[0].user, 'drivera');
+  assert.equal((await srv.api('GET', '/api/sessions', undefined, driverA2)).data.length, 0);
+  assert.equal((await srv.api('GET', '/api/sessions', undefined, driverB)).data.length, 0);
+  assert.ok((await srv.api('GET', '/api/sessions', undefined, reader)).data.length >= 1);
+});
+
+test('read-only staff can look but not change', async () => {
+  let r = await cmd(reader, homeA, { cmd: 'ocpp.overview' });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.data.charge_points[0].connection, 'connected');
+  r = await cmd(reader, homeA, { cmd: 'ocpp.reset', confirm: true });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /needs admin access/);
+  assert.equal((await srv.api('POST', '/api/chargers/A1/commands', { action: 'Reset', payload: { type: 'Soft' } }, reader)).status, 403);
+  assert.equal((await srv.api('POST', '/api/homes', { name: 'x' }, reader)).status, 403);
+});
+
+test('a limit saved on one charger is re-sent only to that charger after it reboots', async () => {
+  const r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 3.7, phases: 1 });
+  assert.equal(r.data.ok, true, r.data.msg);
+
+  simB1.received.length = 0;
+  await simB1.close();
+  await simB1.connect();
+  await sleep(2600);
+  assert.equal(simB1.received.filter(x => x.action === 'SetChargingProfile').length, 0);
+
+  simA1.received.length = 0;
+  await simA1.close();
+  await simA1.connect();
+  const p = await simA1.waitFor('SetChargingProfile', 5000);
+  assert.equal(p.csChargingProfiles.chargingProfileId, 10);
+  assert.equal(p.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0].limit, 3700);
+});
+
+test('commands to an offline charger are refused, not queued', async () => {
+  await simB1.close();
+  await until(async () => (await srv.api('GET', '/api/chargers/B1', undefined, admin)).data.connectionState === 'disconnected');
+  const r = await cmd(admin, homeB, { cmd: 'ocpp.trigger' });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /offline/);
+  await simB1.connect();
+});
+
+test('a charger that never answers gets a timeout, and its queue moves on', async () => {
+  simB1.answers.Reset = null;
+  const r = await cmd(admin, homeB, { cmd: 'ocpp.reset', confirm: true });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /did not answer/);
+  simB1.answers.Reset = () => ({ status: 'Accepted' });
+  // The next command waits for the stuck one to time out, then goes through
+  const next = await cmd(admin, homeB, { cmd: 'ocpp.get_config' });
+  assert.equal(next.data.ok, true, next.data.msg);
+});
+
+test('unknown OCPP actions from a charger get a NotImplemented CALLERROR', async () => {
+  await assert.rejects(simA1.call('SignCertificate', { csr: 'x' }), /NotImplemented/);
+});
+
+test('cards: blocked cards are refused, unknown cards follow the home\'s open setting', async () => {
+  await srv.api('PUT', `/api/homes/${homeA.id}/id-tags/BAD-CARD`, { status: 'Blocked' }, admin);
+  assert.equal((await simA1.call('Authorize', { idTag: 'BAD-CARD' })).idTagInfo.status, 'Blocked');
+  assert.equal((await simA1.call('Authorize', { idTag: 'TAG-A' })).idTagInfo.status, 'Accepted');
+  assert.equal((await simA1.call('Authorize', { idTag: 'STRANGER' })).idTagInfo.status, 'Accepted');
+  await srv.api('PATCH', `/api/homes/${homeA.id}`, { openAuth: false }, admin);
+  assert.equal((await simA1.call('Authorize', { idTag: 'STRANGER' })).idTagInfo.status, 'Invalid');
+  // A driver account's card still works at their own home, but not at another
+  assert.equal((await simA1.call('Authorize', { idTag: 'TAG-A' })).idTagInfo.status, 'Accepted');
+  await srv.api('PATCH', `/api/homes/${homeB.id}`, { openAuth: false }, admin);
+  assert.equal((await simB1.call('Authorize', { idTag: 'TAG-A' })).idTagInfo.status, 'Invalid');
+  await srv.api('PATCH', `/api/homes/${homeA.id}`, { openAuth: true }, admin);
+  await srv.api('PATCH', `/api/homes/${homeB.id}`, { openAuth: true }, admin);
+});
+
+test('live updates reach only the sockets allowed to see them', async () => {
+  const connect = token => new Promise((resolve, reject) => {
+    const s = io(srv.base, { auth: { token }, transports: ['websocket'] });
+    s.on('connect', () => resolve(s));
+    s.on('connect_error', reject);
+  });
+  await assert.rejects(connect('not-a-token'), /sign in again/);
+  const staff = await connect(admin);
+  const drvB = await connect(driverB);
+  const seen = { staff: [], drvB: [] };
+  staff.on('charger', c => seen.staff.push(c.id));
+  drvB.on('charger', c => seen.drvB.push(c.id));
+  await sleep(200);
+  await simA1.status(1, 'Available');
+  await simB1.status(1, 'Available');
+  await until(() => seen.staff.includes('A1') && seen.staff.includes('B1') && seen.drvB.includes('B1'));
+  assert.ok(!seen.drvB.includes('A1'));
+  staff.close();
+  drvB.close();
+});
+
+test('app pass is signed by the server key and lists only reachable Pis', async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]);
+  void privateKey;
+  const r = await srv.api('POST', '/api/pass', { app_key: raw.toString('base64') }, driverA);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const pass = JSON.parse(Buffer.from(r.data.pass, 'base64'));
+  assert.equal(pass.role, 'driver');
+  assert.equal(pass.id_tag, 'TAG-A');
+  assert.deepEqual(pass.chargers, []);
+
+  // Verify with the public key the Pis get in backend.env
+  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
+  const pub = /BLE_WIFI_BACKEND_PUBKEY="([^"]+)"/.exec(env)[1];
+  const pt = Buffer.from(pub, 'base64');
+  const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pt.subarray(1, 33).toString('base64url'), y: pt.subarray(33).toString('base64url') }, format: 'jwk' });
+  assert.ok(crypto.verify('sha256', Buffer.from(r.data.pass, 'base64'), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(r.data.signature, 'base64')));
+});
+
+test('a Pi registers, an admin approves it into a home, and the apps reach the home by its serial', async () => {
+  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
+  const token = /BLE_WIFI_REGISTER_TOKEN="([^"]+)"/.exec(env)[1];
+  const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
+  const register = (tok, body) => fetch(`${srv.base}/api/devices/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify(body),
+  });
+  assert.equal((await register('wrong', { serial: 'PI0001', public_key: raw })).status, 401);
+  assert.equal((await register(token, { serial: 'PI0001', public_key: raw, name: 'CP-0001' })).status, 201);
+  assert.equal((await register(token, { serial: 'PI0001', public_key: raw, name: 'CP-0001' })).status, 200);
+
+  // Pending Pis are not reachable
+  assert.equal((await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverA)).status, 403);
+  const ok = await srv.api('POST', '/api/devices/PI0001/approve', { homeId: homeA.id }, admin);
+  assert.deepEqual(ok.data.approved, ['PI0001']);
+
+  const sites = (await srv.api('GET', '/api/sites', undefined, driverA)).data.sites;
+  assert.deepEqual(sites.map(s => s.serial), ['PI0001']);
+  const r = await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverA);
+  assert.equal(r.data.ok, true);
+  assert.equal((await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverB)).status, 403);
+  // Pi commands need the MQTT link, which is off in this test
+  const pi = await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'pi.health' }, admin);
+  assert.equal(pi.status, 503);
+
+  // The driver's pass now lists that Pi
+  const { publicKey: k2 } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const j2 = k2.export({ format: 'jwk' });
+  const raw2 = Buffer.concat([Buffer.from([4]), Buffer.from(j2.x, 'base64url'), Buffer.from(j2.y, 'base64url')]).toString('base64');
+  const pass = await srv.api('POST', '/api/pass', { app_key: raw2 }, driverA);
+  assert.deepEqual(pass.data.devices.map(d => d.serial), ['PI0001']);
+});
+
+test('login locks after repeated wrong passwords, and logout ends the session', async () => {
+  for (let i = 0; i < 5; i++) assert.equal((await srv.api('POST', '/api/login', { username: 'driverb', password: 'nope' })).status, 401);
+  assert.equal((await srv.api('POST', '/api/login', { username: 'driverb', password: 'driverb-password' })).status, 429);
+  const t = await srv.login('drivera2', 'drivera2-password');
+  assert.equal((await srv.api('GET', '/api/me', undefined, t)).status, 200);
+  await srv.api('POST', '/api/logout', undefined, t);
+  assert.equal((await srv.api('GET', '/api/me', undefined, t)).status, 401);
+});
+
+test('a removed charger is disconnected and can no longer connect', async () => {
+  const extra = await srv.api('POST', '/api/chargers', { id: 'TMP1', homeId: homeB.id }, admin);
+  const sim = new SimCharger({ url: srv.ocppUrl, id: 'TMP1', password: extra.data.password });
+  await sim.connect();
+  const closed = new Promise(r => sim.once('close', r));
+  assert.equal((await srv.api('DELETE', '/api/chargers/TMP1', undefined, admin)).status, 200);
+  await closed;
+  assert.equal(await new SimCharger({ url: srv.ocppUrl, id: 'TMP1', password: extra.data.password }).connect().then(() => 200, e => e.status), 404);
+  // A home with chargers cannot be deleted
+  assert.equal((await srv.api('DELETE', `/api/homes/${homeB.id}`, undefined, admin)).status, 409);
+});

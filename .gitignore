@@ -33,3 +33,8 @@ backend/data/api-key
 backend/data/cpms.db
 backend/data/cpms.db-shm
 backend/data/cpms.db-wal
+
+# Server secrets (signing key lives in CPMS_DATA_DIR)
+backend/data/signing-key.pem
+deploy/.env
+deploy/backups/

@@ -1,0 +1,34 @@
+'use strict';
+
+// Settings (key/value) and the audit log
+
+const { pool } = require('./pool');
+
+async function getSetting(key, fallback = null) {
+  const { rows } = await pool.query('SELECT value FROM settings WHERE key = $1', [key]);
+  return rows[0] ? rows[0].value : fallback;
+}
+
+async function setSetting(key, value) {
+  await pool.query(
+    `INSERT INTO settings (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [key, JSON.stringify(value)]);
+}
+
+async function audit(actor, action, detail = {}, homeId = null) {
+  await pool.query('INSERT INTO audit_log (actor, home_id, action, detail) VALUES ($1, $2, $3, $4)',
+    [actor || '', homeId, action, detail]);
+}
+
+async function auditList({ homeIds = null, limit = 200 } = {}) {
+  const { rows } = await pool.query(
+    `SELECT * FROM audit_log WHERE ($1::bigint[] IS NULL OR home_id = ANY($1))
+      ORDER BY ts DESC, id DESC LIMIT $2`, [homeIds, Math.max(1, Math.min(1000, limit))]);
+  return rows.map(r => ({ id: r.id, ts: r.ts, actor: r.actor, homeId: r.home_id, action: r.action, detail: r.detail }));
+}
+
+async function pruneAudit(days = 365) {
+  await pool.query('DELETE FROM audit_log WHERE ts < now() - make_interval(days => $1)', [days]);
+}
+
+module.exports = { getSetting, setSetting, audit, auditList, pruneAudit };

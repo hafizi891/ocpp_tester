@@ -1,0 +1,97 @@
+'use strict';
+
+// Sign-in, app passes and Pi registration. URLs and reply shapes match ble_backend,
+// so the Charger Setup and EV Charging apps and the Pis work unchanged.
+
+const crypto   = require('crypto');
+const express  = require('express');
+const sessions = require('../auth/sessions');
+const signing  = require('../auth/signing');
+const devices  = require('../db/devices');
+const { getSetting, audit } = require('../db/misc');
+const { requireUser, isStaff, homeScope } = require('../auth/access');
+const { parsePublicKey, safeEqual } = require('../auth/crypto');
+const { wrap, httpError } = require('./util');
+
+module.exports = function authRoutes({ log }) {
+  const r = express.Router();
+
+  r.post('/login', wrap(async (req, res) => {
+    const username = String(req.body?.username || '');
+    const { token, expires, user } = await sessions.login(username, String(req.body?.password || ''), req.ip)
+      .catch(err => {
+        if (err.status === 401) audit(username, 'login.failed', { ip: req.ip }).catch(() => {});
+        throw err;
+      });
+    audit(username, 'login', { ip: req.ip }).catch(() => {});
+    res.json({ token, expires_at: expires.toISOString(), installer: user.username, role: user.role, user });
+  }));
+
+  r.post('/logout', wrap(async (req, res) => {
+    await sessions.logout(sessions.bearer(req));
+    res.json({ ok: true });
+  }));
+
+  r.get('/me', requireUser, (req, res) => res.json({ user: req.user }));
+
+  // Signed pass for the apps' Bluetooth sessions with the Pis
+  r.post('/pass', requireUser, wrap(async (req, res) => {
+    const user = req.user;
+    const appKey = parsePublicKey(req.body?.app_key);
+    const passHours = await getSetting('pass_hours', 48);
+    const reachable = await devices.list({ homeIds: homeScope(user), status: 'approved' });
+    const now = Math.floor(Date.now() / 1000);
+    const pass = {
+      v: 2,
+      installer: user.username,
+      role: user.role,
+      iat: now,
+      exp: now + passHours * 3600,
+      app_key: appKey.toString('base64'),
+      jti: crypto.randomBytes(8).toString('hex'),
+      // Staff may open every Pi; anyone else only the Pis of their homes
+      ...(isStaff(user) ? {} : { chargers: reachable.map(d => d.serial) }),
+      ...(user.idTag ? { id_tag: user.idTag } : {}),
+    };
+    const bytes = Buffer.from(JSON.stringify(pass));
+    log(`pass ${user.username} (${user.role}) until ${new Date(pass.exp * 1000).toISOString()}, ${reachable.length} Pis`);
+    res.json({
+      pass: bytes.toString('base64'),
+      signature: signing.sign(bytes).toString('base64'),
+      expires_at: new Date(pass.exp * 1000).toISOString(),
+      installer: user.username,
+      role: user.role,
+      devices: reachable.map(d => ({ serial: d.serial, name: d.name, public_key: d.publicKey, model: d.model, hostname: d.hostname })),
+    });
+  }));
+
+  // A Pi registers itself on first boot with the token from backend.env
+  r.post('/devices/register', wrap(async (req, res) => {
+    const token = await getSetting('register_token');
+    if (!token || !safeEqual(sessions.bearer(req), token)) throw httpError(401, 'bad registration token');
+    const body = req.body || {};
+    const serial = String(body.serial || '');
+    if (!/^[0-9A-Za-z]{4,32}$/.test(serial)) throw httpError(400, 'bad serial');
+    const raw = parsePublicKey(body.public_key);
+    const publicKey = raw.toString('base64');
+    const existing = await devices.get(serial);
+    if (existing && existing.publicKey !== publicKey) {
+      log(`register REFUSED ${serial}: already registered with another key`);
+      await audit('', 'device.register_refused', { serial });
+      throw httpError(409, 'serial already registered with a different key; remove it on the server first');
+    }
+    const { device, inserted } = await devices.upsert({
+      serial, publicKey,
+      name: String(body.name || '').slice(0, 16),
+      fingerprint: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16),
+      model: String(body.model || '').slice(0, 80),
+      hostname: String(body.hostname || '').slice(0, 64),
+      appVersion: String(body.app_version || '').slice(0, 20),
+    });
+    if (inserted) await audit('', 'device.registered', { serial, name: device.name });
+    log(`register ${serial} ${device.name} -> ${device.status}`);
+    res.status(inserted ? 201 : 200).json({ status: device.status });
+  }));
+
+  return r;
+};

@@ -1,0 +1,44 @@
+'use strict';
+
+require('dotenv').config();
+const path = require('path');
+
+const num = (name, fallback) => {
+  const v = Number(process.env[name]);
+  return Number.isFinite(v) && process.env[name] !== '' ? v : fallback;
+};
+
+module.exports = {
+  port:                 num('PORT', 3001),
+  host:                 process.env.HOST || '0.0.0.0',
+  // Public address of this server, e.g. https://cpms.example.com. Pis and phones use it.
+  publicUrl:            (process.env.PUBLIC_URL || 'http://localhost:3001').replace(/\/+$/, ''),
+  databaseUrl:          process.env.DATABASE_URL || 'postgres://cpms:cpms@localhost:5432/cpms',
+  dbPoolMax:            num('DB_POOL_MAX', 10),
+  // Secrets that are files, not database rows (signing key)
+  dataDir:              process.env.CPMS_DATA_DIR || path.join(__dirname, 'data'),
+  // Built dashboard; served when present
+  frontendDir:          process.env.FRONTEND_DIR || path.join(__dirname, '..', 'frontend', 'dist'),
+  // Set when Caddy or another proxy is in front, so client IPs are read from X-Forwarded-For
+  trustProxy:           process.env.TRUST_PROXY === 'true',
+
+  sessionHours:         num('SESSION_HOURS', 12),
+  heartbeatInterval:    num('OCPP_HEARTBEAT_INTERVAL', 60),
+  cmdPendingTtlS:       num('CMD_PENDING_TTL_S', 300),
+  commandReplyTimeoutS: num('COMMAND_REPLY_TIMEOUT_S', 20),
+  messageRetentionDays: num('MSG_RETENTION_DAYS', 14),
+  defaultChargerMaxKw:  num('DEFAULT_CHARGER_MAX_KW', 22),
+
+  // Optional first admin, created at start when no admin exists
+  bootstrapAdmin:       process.env.BOOTSTRAP_ADMIN || '',
+  bootstrapPassword:    process.env.BOOTSTRAP_ADMIN_PASSWORD || '',
+
+  // Remote link to the Pis (pi.* commands). Empty URL = off.
+  mqttUrl:              process.env.MQTT_URL || '',
+  mqttUsername:         process.env.MQTT_USERNAME || '',
+  mqttPassword:         process.env.MQTT_PASSWORD || '',
+  // Broker address handed to Pis in backend.env (may differ from the server's own, e.g. wss://domain/mqtt)
+  mqttPublicUrl:        process.env.MQTT_PUBLIC_URL || process.env.MQTT_URL || '',
+  mqttPiUsername:       process.env.MQTT_PI_USERNAME || '',
+  mqttPiPassword:       process.env.MQTT_PI_PASSWORD || '',
+};
