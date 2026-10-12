@@ -27,3 +27,9 @@ Thumbs.db
 
 # Claude internal
 .claude/
+
+# Per-device runtime state
+backend/data/api-key
+backend/data/cpms.db
+backend/data/cpms.db-shm
+backend/data/cpms.db-wal

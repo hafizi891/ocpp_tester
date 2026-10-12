@@ -200,6 +200,21 @@ See [`backend/.env.example`](backend/.env.example) for the full list.
 | `DEFAULT_CHARGER_MAX_KW` | `22` | Max kW for new chargers |
 | `OCPP_HEARTBEAT_INTERVAL` | `30` | Heartbeat interval (seconds) |
 | `MSG_DB_RETENTION` | `7d` | OCPP message log retention |
+| `CPMS_API_KEY` | generated | Key for `/api` and the dashboard. If empty, a random key is created once in `backend/data/api-key`. |
+| `CPMS_API_AUTH` | on | `off` disables the key check (anyone on the network could then control chargers) |
+| `CMD_PENDING_TTL_S` | `300` | A command for an offline charger fails after this long instead of running when it reconnects |
+
+### API key
+
+`/api/*` and the live dashboard connection need the key (header `X-API-Key: <key>` or `Authorization: Bearer <key>`). Chargers connecting to `/ocpp` don't. The dashboard asks for the key once per device:
+
+```bash
+cat backend/data/api-key
+```
+
+To change the key, delete that file (or set `CPMS_API_KEY`) and restart the backend. Every device is then asked for the new key.
+
+Applying a car profile takes `{ "chargerId": "<id>" }`. It is required when the site has more than one charger.
 
 ---
 

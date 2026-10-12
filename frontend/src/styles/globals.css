@@ -1204,3 +1204,24 @@ body {
 }
 .pf-cancel { background: var(--chalk); color: var(--carbon); }
 .pf-save   { background: var(--orange); color: #fff; }
+
+/* ── API key screen ──────────────────────────────────────────────────────── */
+.keygate { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
+.keygate-card {
+  width: min(400px, 100%); background: var(--card); border-radius: var(--r-card);
+  padding: 24px; display: grid; gap: 8px;
+}
+.keygate-card h1 { font-size: 24px; color: var(--carbon); }
+.keygate-help { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
+.keygate-card label { font-weight: 600; font-size: 13px; }
+.keygate-card input {
+  font: inherit; padding: 10px 12px; min-height: 44px;
+  border: 1px solid var(--chalk); border-radius: 10px; background: #fff; color: var(--carbon);
+}
+.keygate-card input:focus-visible, .keygate-card button:focus-visible { outline: 2px solid var(--carbon); outline-offset: 2px; }
+.keygate-error { color: var(--red); font-size: 14px; }
+.keygate-card button {
+  margin-top: 8px; min-height: 44px; border-radius: var(--r-btn);
+  background: var(--carbon); color: #fff; font-weight: 700;
+}
+.keygate-card button:disabled { opacity: 0.6; cursor: default; }

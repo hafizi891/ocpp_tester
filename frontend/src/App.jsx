@@ -685,10 +685,10 @@ function ProfilesPage({ ocppCharger }) {
   }
 
   async function handleApply(p) {
-    if (!ocppCharger?.connectionState === 'connected') return;
+    if (ocppCharger?.connectionState !== 'connected') return;
     setApplying(p.id);
     try {
-      await applyCarProfile(p.id);
+      await applyCarProfile(p.id, ocppCharger.ocppIdentity);
       setActiveId(p.id);
     } catch (_) {}
     setApplying(null);

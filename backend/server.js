@@ -36,6 +36,9 @@ const OCPP_HEARTBEAT_INTERVAL = Number(process.env.OCPP_HEARTBEAT_INTERVAL || 30
 const TARIFF_PER_KWH          = Number(process.env.TARIFF_PER_KWH          || 0);
 const OCPP_OPEN_AUTH          = process.env.OCPP_OPEN_AUTH !== 'false'; // true = accept unknown tags
 const MSG_DB_RETENTION        = process.env.MSG_DB_RETENTION               || '7d';
+// Commands for an offline charger wait this long, then fail instead of firing on reconnect
+const CMD_PENDING_TTL_S       = Number(process.env.CMD_PENDING_TTL_S       || 300);
+const API_AUTH                = process.env.CPMS_API_AUTH !== 'off';
 // ─────────────────────────────────────────────────────────────────────────
 
 const app        = express();
@@ -59,6 +62,37 @@ function loadOcppConfig() {
 
 const ocppConfig = loadOcppConfig();
 
+// ── API key ───────────────────────────────────────────────────────────────
+// Every /api request and dashboard socket must present this key; OCPP (/ocpp) stays open
+// for chargers. CPMS_API_KEY wins; otherwise a random key is created once in data/api-key.
+const API_KEY_FILE = path.join(DATA_DIR, 'api-key');
+
+function loadApiKey() {
+  if (process.env.CPMS_API_KEY) return process.env.CPMS_API_KEY.trim();
+  try {
+    return fs.readFileSync(API_KEY_FILE, 'utf8').trim();
+  } catch {
+    const key = require('crypto').randomBytes(24).toString('base64url');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(API_KEY_FILE, key + '\n', { mode: 0o600 });
+    return key;
+  }
+}
+
+const apiKey = API_AUTH ? loadApiKey() : '';
+
+function validApiKey(presented) {
+  if (!API_AUTH) return true;
+  const a = Buffer.from(String(presented || ''));
+  const b = Buffer.from(apiKey);
+  return a.length === b.length && require('crypto').timingSafeEqual(a, b);
+}
+
+function requestApiKey(req) {
+  const auth = req.headers.authorization || '';
+  return req.headers['x-api-key'] || (auth.startsWith('Bearer ') ? auth.slice(7) : '');
+}
+
 // ── In-memory cache (write-through to PostgreSQL) ─────────────────────────
 let chargers     = [];
 let sessions     = [];
@@ -76,6 +110,14 @@ const savedProfiles = new Map();
 // ── Express middleware ────────────────────────────────────────────────────
 app.use(cors({ origin: FRONTEND_ORIGIN }));
 app.use(express.json());
+app.use('/api', (req, res, next) => {
+  if (validApiKey(requestApiKey(req))) return next();
+  res.status(401).json({ error: 'API key required' });
+});
+io.use((socket, next) => {
+  if (validApiKey(socket.handshake.auth?.key)) return next();
+  next(new Error('API key required'));
+});
 
 // ── REST API — chargers & sessions ────────────────────────────────────────
 app.get('/api/chargers',        (_req, res) => res.json(chargers));
@@ -112,15 +154,22 @@ app.post('/api/sessions/:id/force-close', async (req, res) => {
 });
 
 app.get('/api/stats', (_req, res) => {
-  const active  = chargers.filter(c => c.status === 'active').length;
-  const totalKw = sessions.reduce((s, x) => s + x.energyKwh, 0);
-  const totalRv = sessions.reduce((s, x) => s + x.amount, 0);
+  // "Today" = sessions started since local midnight on this machine
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const today   = sessions.filter(s => new Date(s.startedAt) >= midnight);
+  const sum     = (rows, key) => rows.reduce((t, x) => t + (Number(x[key]) || 0), 0);
+  const online  = chargers.filter(c => ocppConnections.get(c.ocppIdentity)?.state === 'connected');
+  const usable  = online.filter(c => c.status !== 'fault');
   res.json({
-    activeSessions:  sessions.filter(s => s.status === 'charging').length,
-    totalKwhToday:   +totalKw.toFixed(1),
-    revenueToday:    +totalRv.toFixed(2),
-    availabilityPct: chargers.length ? Math.round((active / chargers.length) * 100) : 0,
-    offlineCount:    chargers.filter(c => c.status !== 'active').length,
+    activeSessions:   sessions.filter(s => s.status === 'charging').length,
+    totalKwhToday:    +sum(today, 'energyKwh').toFixed(1),
+    revenueToday:     +sum(today, 'amount').toFixed(2),
+    totalKwhAllTime:  +sum(sessions, 'energyKwh').toFixed(1),
+    revenueAllTime:   +sum(sessions, 'amount').toFixed(2),
+    // available = connected and not faulted (charging counts as available)
+    availabilityPct:  chargers.length ? Math.round((usable.length / chargers.length) * 100) : 0,
+    offlineCount:     chargers.length - online.length,
   });
 });
 
@@ -188,8 +237,13 @@ app.post('/api/car-profiles/:id/apply', async (req, res) => {
   const profile = await queries.getCarProfile(pool, Number(req.params.id));
   if (!profile) return res.status(404).json({ error: 'Profile not found' });
 
-  const charger = chargers[0];
-  if (!charger) return res.status(503).json({ error: 'No charger connected' });
+  // Sites with several chargers must say which one; a single-charger site may omit it
+  const chargerId = req.body?.chargerId;
+  if (!chargerId && chargers.length > 1) {
+    return res.status(400).json({ error: 'chargerId is required when there is more than one charger' });
+  }
+  const charger = chargerId ? findCharger(chargerId) : chargers[0];
+  if (!charger) return res.status(chargerId ? 404 : 503).json({ error: chargerId ? 'Unknown charger' : 'No charger connected' });
 
   const payload = buildCarProfilePayload(profile);
   const cmd = createOcppCommand(charger.ocppIdentity, 'SetChargingProfile', payload);
@@ -343,8 +397,12 @@ async function main() {
     console.log(`\nCPMS backend  -> http://localhost:${PORT}`);
     console.log(`OCPP endpoint -> ${process.env.OCPP_WS_ENDPOINT || '(set OCPP_WS_ENDPOINT)'}`);
     console.log(`Database      -> SQLite  ${dbPath}`);
-    console.log(`Open auth     -> ${OCPP_OPEN_AUTH ? 'ON (all RFID accepted)' : 'OFF (whitelist only)'}\n`);
+    console.log(`Open auth     -> ${OCPP_OPEN_AUTH ? 'ON (all RFID accepted)' : 'OFF (whitelist only)'}`);
+    console.log(`API key       -> ${!API_AUTH ? 'OFF (CPMS_API_AUTH=off): anyone on the network can control chargers'
+      : process.env.CPMS_API_KEY ? 'from CPMS_API_KEY' : `in ${API_KEY_FILE}`}\n`);
   });
+
+  setInterval(expireStaleCommands, 30 * 1000);
 
   const retentionMs = queries.parseRetentionMs(MSG_DB_RETENTION);
   setInterval(async () => {
@@ -837,7 +895,27 @@ function deliverCommand(command) {
 function flushPendingCommands(ocppIdentity) {
   ocppCommands
     .filter(c => c.chargePointId === ocppIdentity && c.status === 'pending')
-    .forEach(deliverCommand);
+    .forEach(c => (isStale(c) ? expireCommand(c) : deliverCommand(c)));
+}
+
+function isStale(command) {
+  return Date.now() - new Date(command.createdAt).getTime() > CMD_PENDING_TTL_S * 1000;
+}
+
+// The schema allows only pending/sent/accepted/failed, so an expired command is marked failed
+function expireCommand(command) {
+  command.status     = 'failed';
+  command.responseAt = new Date().toISOString();
+  command.response   = { error: `Expired: charger was offline for more than ${CMD_PENDING_TTL_S} s, not sent` };
+  queries.markOcppCommandResult(pool, command.id, command.status, command.responseAt, command.response)
+    .catch(err => console.error('markOcppCommandResult:', err.message));
+  logOcppMessage(command.chargePointId, 'system', `${command.action}.expired`, command.response);
+}
+
+function expireStaleCommands() {
+  const stale = ocppCommands.filter(c => c.status === 'pending' && isStale(c));
+  stale.forEach(expireCommand);
+  if (stale.length) publishOcppState();
 }
 
 function handleOcppCommandResult(ocppIdentity, uniqueId, messageTypeId, payload, errorDetails) {
