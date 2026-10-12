@@ -1,251 +1,84 @@
-# CPMS — Charge Point Management System
+# CPMS: charge point management for home EV chargers
 
-EV charger management system built on **OCPP 1.6** (WebSocket JSON). Real-time dashboard with full inbound/outbound OCPP command support backed by PostgreSQL.
+One server for every home's chargers. Chargers (or each home's Pi) connect over OCPP 1.6J;
+the team and the owners see and control them from the dashboard and the phone apps.
 
----
-
-## Stack
-
-| Layer | Tech |
+| Part | What it is |
 |---|---|
-| Frontend | React + Vite + Socket.IO client |
-| Backend | Node.js + Express + Socket.IO + ws |
-| Protocol | OCPP 1.6 (WebSocket JSON) |
-| Database | PostgreSQL 16 |
+| `backend/` | Node 22: OCPP central system, REST API, live updates, serves the dashboard |
+| `frontend/` | React dashboard (Emit Charge design) |
+| `deploy/` | Docker Compose for the server: Caddy (HTTPS), CPMS, PostgreSQL, Mosquitto, backups |
 
----
+## Who sees what
 
-## Quick Start (Local)
+| Role | Can |
+|---|---|
+| admin | Everything: homes, chargers, Pis, users, commands |
+| read (support) | See every home, charger, session and log; change nothing |
+| driver | Only their linked homes; start and stop with their own card; only their own sessions |
 
-### Prerequisites
-- Node.js 18+
-- Docker Desktop (for PostgreSQL)
+Every charger, card, session, car profile and solar setting belongs to a home.
 
-### 1. Clone & install
+## Run the server (production)
 
-```bash
-git clone https://github.com/YOUR_USERNAME/cpms.git
-cd cpms
+1. Point the domain's DNS at the server. Open ports 80 and 443 only.
+2. `cd deploy && cp .env.example .env`, then fill in `.env` (long random passwords).
+3. `docker compose up -d --build`
+4. Sign in at `https://<domain>` with `BOOTSTRAP_ADMIN`, then change that password (Users, New password).
 
-# Backend
+| Address | Used by |
+|---|---|
+| `https://<domain>/` | Dashboard and API |
+| `wss://<domain>/ocpp/<charger-id>` | Chargers, with Basic Auth: user = charger ID, password from "Add charger" |
+| `wss://<domain>/mqtt` | Pis' remote link (account `pi`) |
+
+**Data:**
+- PostgreSQL in the `pg_data` volume.
+- The signing key that every Pi trusts is in the `cpms_data` volume (`/data/signing-key.pem`).
+- Backups run nightly at 02:30 into `deploy/backups/`: a database dump plus a copy of the key, kept 14 days. Copy them off the server too.
+
+### Restore from a backup
+
+```sh
+cd deploy
+docker compose stop cpms
+docker compose exec -T postgres psql -U cpms -d postgres -c "DROP DATABASE cpms" -c "CREATE DATABASE cpms"
+docker compose exec -T postgres pg_restore -U cpms -d cpms < backups/cpms-YYYYMMDD-HHMM.dump
+# Only if the key was lost too:
+docker compose cp backups/signing-key-YYYYMMDD-HHMM.pem cpms:/data/signing-key.pem
+docker compose start cpms
+```
+
+### Secrets
+
+- **Registration token:** rotate it in the dashboard (Setup, New registration token) after each batch of SD cards. Pis already registered keep working.
+- **MQTT passwords:** change them in `.env`, run `docker compose up -d`, and put the new `MQTT_PI_PASSWORD` into the golden image's `backend.env`.
+- **Signing key:** never rotate it casually. Every Pi in the field would then need a new image.
+
+### Move from the stand-in charger backend
+
+```sh
+docker compose cp ../../RaspberryPi_AllScript/ble_backend/data cpms:/tmp/ble-data
+docker compose exec cpms node scripts/import-backend.js /tmp/ble-data
+```
+
+This copies the signing key, Pis (one home each), users and the registration token. Run it before any Pi registers with the new server.
+
+## Develop
+
+```sh
+docker run -d --name cpms-pg-dev -e POSTGRES_DB=cpms -e POSTGRES_USER=cpms -e POSTGRES_PASSWORD=cpms -p 127.0.0.1:5433:5432 postgres:16-alpine
 cd backend && npm install
-
-# Frontend
-cd ../frontend && npm install
+DATABASE_URL=postgres://cpms:cpms@127.0.0.1:5433/cpms BOOTSTRAP_ADMIN=admin BOOTSTRAP_ADMIN_PASSWORD=dev-password-1 npm run dev
+cd frontend && npm install && BACKEND_URL=http://localhost:3001 npm run dev   # http://localhost:5173
 ```
 
-### 2. Configure environment
+- **Simulated charger:** `node simulate-charger.js <id> <password> ws://localhost:3001/ocpp`. Keys: s start, e end, m meter values.
+- **Tests:** `npm test` in `backend/`. It runs the real server on a throwaway database (needs the Postgres above).
+- **Accounts from the shell:** `node scripts/user.js add|password|list`.
 
-```bash
-cp backend/.env.example backend/.env
-```
+## Known limits
 
-Edit `backend/.env` — minimum required:
-
-```env
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=cpms
-DB_USER=cpms_user
-DB_PASSWORD=cpms_pass
-
-PORT=3001
-FRONTEND_ORIGIN=http://localhost:5173
-
-OCPP_HEARTBEAT_INTERVAL=30
-TARIFF_PER_KWH=0.33
-OCPP_OPEN_AUTH=true
-DEFAULT_CHARGER_MAX_KW=22
-```
-
-### 3. Start PostgreSQL
-
-```bash
-docker compose up -d
-```
-
-### 4. Run database migration
-
-```bash
-cd backend
-npm run migrate
-```
-
-This creates all tables: `chargers`, `sessions`, `id_tags`, `reservations`, `ocpp_commands`, `ocpp_messages`, `ocpp_event_log`, `charging_profiles`, `hourly_energy`.
-
-### 5. Start backend
-
-```bash
-cd backend
-npm start
-# or for dev with auto-reload:
-npm run dev
-```
-
-### 6. Start frontend
-
-```bash
-cd frontend
-npm run dev
-```
-
-Open [http://localhost:5173](http://localhost:5173)
-
----
-
-## Testing OCPP Connection
-
-Use any OCPP 1.6 simulator or a real charger. The CPMS listens at:
-
-```
-ws://localhost:3001/ocpp/{chargePointId}
-```
-
-### With OCPP Simulator (Node.js)
-
-```bash
-npm install -g ocpp-charger-simulator
-# or use: https://github.com/SimonKinds/ocpp-simulator
-```
-
-### Manual WebSocket test (wscat)
-
-```bash
-npm install -g wscat
-wscat -c ws://localhost:3001/ocpp/TEST-001 -s ocpp1.6
-```
-
-Send a BootNotification:
-```json
-[2,"001","BootNotification",{"chargePointModel":"TestModel","chargePointVendor":"TestVendor","chargePointSerialNumber":"TEST-001"}]
-```
-
-Expected response:
-```json
-[3,"001",{"status":"Accepted","currentTime":"...","interval":30}]
-```
-
-Send a Heartbeat:
-```json
-[2,"002","Heartbeat",{}]
-```
-
-Send StatusNotification (connector available):
-```json
-[2,"003","StatusNotification",{"connectorId":1,"errorCode":"NoError","status":"Available"}]
-```
-
-Start a charging session:
-```json
-[2,"004","StartTransaction",{"connectorId":1,"idTag":"RFID-001","meterStart":0,"timestamp":"2024-01-01T00:00:00Z"}]
-```
-
-Stop a charging session (use transactionId from StartTransaction response):
-```json
-[2,"005","StopTransaction",{"transactionId":1234567890,"meterStop":5000,"timestamp":"2024-01-01T01:00:00Z","reason":"Local"}]
-```
-
----
-
-## Supported OCPP 1.6 Messages
-
-### Inbound (Charger → CPMS)
-
-| Action | Description |
-|---|---|
-| BootNotification | Charger registration + identity resolution |
-| Heartbeat | Keep-alive |
-| Authorize | RFID card authorization |
-| StartTransaction | Begin charging session |
-| StopTransaction | End charging session, calculates kWh + cost |
-| StatusNotification | Connector status updates |
-| MeterValues | Live power/energy readings |
-| DataTransfer | Vendor-specific data |
-| DiagnosticsStatusNotification | Diagnostics upload status |
-| FirmwareStatusNotification | Firmware update status |
-
-### Outbound (CPMS → Charger) — via dashboard
-
-RemoteStartTransaction, RemoteStopTransaction, Reset, UnlockConnector, ChangeAvailability, ChangeConfiguration, GetConfiguration, ClearCache, DataTransfer, TriggerMessage, GetDiagnostics, UpdateFirmware, GetLocalListVersion, SendLocalList, ReserveNow, CancelReservation, SetChargingProfile, ClearChargingProfile, GetCompositeSchedule
-
----
-
-## OCPP Identity Resolution
-
-The CPMS resolves charger identity from (in priority order):
-
-1. URL path — `ws://host/ocpp/CHARGER-001`
-2. Query param — `ws://host/ocpp?chargePointId=CHARGER-001`
-3. HTTP header — `X-Charge-Point-Id: CHARGER-001`
-4. Basic Auth username — `Authorization: Basic base64(CHARGER-001:password)`
-5. BootNotification serial — `chargePointSerialNumber` field
-
----
-
-## Environment Variables
-
-See [`backend/.env.example`](backend/.env.example) for the full list.
-
-| Variable | Default | Description |
-|---|---|---|
-| `DB_HOST` | `localhost` | PostgreSQL host |
-| `DB_PORT` | `5432` | PostgreSQL port |
-| `DB_NAME` | `cpms` | Database name |
-| `DB_USER` | — | Database user |
-| `DB_PASSWORD` | — | Database password |
-| `PORT` | `3001` | Backend HTTP port |
-| `FRONTEND_ORIGIN` | `http://localhost:5173` | CORS allowed origin |
-| `TARIFF_PER_KWH` | `0` | Billing rate (cost per kWh) |
-| `OCPP_OPEN_AUTH` | `true` | Accept unknown RFID cards |
-| `DEFAULT_CHARGER_MAX_KW` | `22` | Max kW for new chargers |
-| `OCPP_HEARTBEAT_INTERVAL` | `30` | Heartbeat interval (seconds) |
-| `MSG_DB_RETENTION` | `7d` | OCPP message log retention |
-| `CPMS_API_KEY` | generated | Key for `/api` and the dashboard. If empty, a random key is created once in `backend/data/api-key`. |
-| `CPMS_API_AUTH` | on | `off` disables the key check (anyone on the network could then control chargers) |
-| `CMD_PENDING_TTL_S` | `300` | A command for an offline charger fails after this long instead of running when it reconnects |
-
-### API key
-
-`/api/*` and the live dashboard connection need the key (header `X-API-Key: <key>` or `Authorization: Bearer <key>`). Chargers connecting to `/ocpp` don't. The dashboard asks for the key once per device:
-
-```bash
-cat backend/data/api-key
-```
-
-To change the key, delete that file (or set `CPMS_API_KEY`) and restart the backend. Every device is then asked for the new key.
-
-Applying a car profile takes `{ "chargerId": "<id>" }`. It is required when the site has more than one charger.
-
----
-
-## Project Structure
-
-```
-cpms/
-├── backend/
-│   ├── server.js           # Main server — OCPP + REST + Socket.IO
-│   ├── .env.example        # Environment variable template
-│   ├── db/
-│   │   ├── schema.sql      # PostgreSQL schema (idempotent)
-│   │   ├── queries.js      # All DB query functions
-│   │   ├── pool.js         # PostgreSQL connection pool
-│   │   ├── migrate.js      # Run schema.sql
-│   │   └── seed.js         # Optional: seed from JSON
-│   └── data/
-│       ├── ocpp-config.json     # OCPP command payloads
-│       └── ocpp-architecture.json
-├── frontend/
-│   └── src/
-│       ├── App.jsx
-│       ├── api.js
-│       ├── config.js
-│       └── components/
-├── docker-compose.yml      # PostgreSQL via Docker
-└── README.md
-```
-
----
-
-## License
-
-MIT
+- **Shared Pi MQTT account:** all Pis share one MQTT account. A Pi still runs only commands signed for its own serial, but it could read other sites' signed traffic. One account per Pi is the next step.
+- **Solar from a URL:** the server can read only public URLs. Inverters on a home network will be read by the Pi proxy (planned).
+- **No offline charging control yet:** with no internet, a charger follows its own offline settings. The Pi OCPP proxy will keep Bluetooth control and local start/stop working.

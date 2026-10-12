@@ -1,0 +1,99 @@
+# CPMS on one server. Only Caddy is reachable from outside (ports 80 and 443):
+#   https://DOMAIN/          dashboard and API
+#   wss://DOMAIN/ocpp/<id>   chargers (or the Pi proxy)
+#   wss://DOMAIN/mqtt        Pis' remote link (MQTT over WebSocket)
+# Start: cp .env.example .env, fill it in, then docker compose up -d --build
+
+name: cpms
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      CADDY_TLS: ${CADDY_TLS:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      cpms:
+        condition: service_healthy
+
+  cpms:
+    build:
+      context: ..
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN}
+      TRUST_PROXY: "true"
+      DATABASE_URL: postgres://cpms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/cpms
+      BOOTSTRAP_ADMIN: ${BOOTSTRAP_ADMIN:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      MQTT_URL: mqtt://mosquitto:1883
+      MQTT_USERNAME: cpms
+      MQTT_PASSWORD: ${MQTT_CPMS_PASSWORD:?set MQTT_CPMS_PASSWORD}
+      MQTT_PUBLIC_URL: wss://${DOMAIN}/mqtt
+      MQTT_PI_USERNAME: pi
+      MQTT_PI_PASSWORD: ${MQTT_PI_PASSWORD:?set MQTT_PI_PASSWORD}
+    volumes:
+      - cpms_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cpms
+      POSTGRES_USER: cpms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cpms -d cpms"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Accounts are made from .env at every start: cpms (the server) and pi (all Pis)
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    environment:
+      MQTT_CPMS_PASSWORD: ${MQTT_CPMS_PASSWORD}
+      MQTT_PI_PASSWORD: ${MQTT_PI_PASSWORD}
+    entrypoint: ["/bin/sh", "/mosquitto/config/start.sh"]
+    volumes:
+      - ./mosquitto:/mosquitto/config:ro
+      - mqtt_data:/mosquitto/data
+
+  # Every night: database dump and a copy of the signing key, 14 days kept in ./backups
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    volumes:
+      - ./backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+      - cpms_data:/cpms-data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+  cpms_data:
+  pg_data:
+  mqtt_data:

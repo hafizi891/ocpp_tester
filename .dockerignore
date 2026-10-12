@@ -1,0 +1,7 @@
+**/node_modules
+frontend/dist
+backend/data/signing-key.pem
+backend/.env
+deploy
+.git
+**/*.log
