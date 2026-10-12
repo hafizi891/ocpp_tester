@@ -68,6 +68,13 @@ module.exports = function homeRoutes(ctx) {
     res.json(await homes.list(homeScope(req.user)));
   }));
 
+  r.get('/homes/:homeId', wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const [pi] = await devices.list({ homeIds: [home.id], status: 'approved' });
+    const p = pi && ctx.remote ? ctx.remote.presence(pi.serial) : null;
+    res.json({ ...home, pi: pi ? { serial: pi.serial, name: pi.name, online: p ? p.online : null, since: p?.since || null } : null });
+  }));
+
   r.post('/homes', requireAdmin, wrap(async (req, res) => {
     const home = await homes.create(homeBody(req.body || {}, false));
     await audit(req.user.username, 'home.created', { name: home.name }, home.id);

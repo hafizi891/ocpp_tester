@@ -1,18 +1,10 @@
 {
-  "name": "CPMS — EV Charger",
+  "name": "Charger CPMS",
   "short_name": "CPMS",
-  "description": "EV Charge Point Management System",
+  "description": "Monitor and control the EV chargers in every home",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#f0f0f0",
-  "theme_color": "#ff682c",
-  "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ]
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

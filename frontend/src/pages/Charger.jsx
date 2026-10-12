@@ -1,0 +1,232 @@
+import { useContext, useEffect, useState } from 'react';
+import { api, siteCommand } from '../api';
+import { LiveContext, useLiveEvent, useResource, useTick } from '../hooks';
+import {
+  chargerState, Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, fmtDuration, fmtKw, fmtKwh,
+  Loading, OneTimeSecret, StateMark, useAction,
+} from '../ui';
+
+// One charger: what it is doing now, the everyday controls, and its OCPP log.
+
+function Controls({ c, home, session }) {
+  const [run, busy] = useAction();
+  const [kw, setKw] = useState('');
+  const [limit, setLimit] = useState(null);
+  const [restarting, setRestarting] = useState(false);
+  const online = c.connectionState === 'connected';
+  const send = (body, done) => run(() => siteCommand(home, { charge_point: c.id, ...body }), r => r.msg || done);
+
+  async function checkLimit() {
+    const r = await run(() => siteCommand(home, { cmd: 'ocpp.schedule', charge_point: c.id }));
+    if (r) setLimit(r.data);
+  }
+
+  if (!online) {
+    return <p className="notice">The charger is offline, so it cannot take commands. {c.lastSeen ? `It was last seen ${fmtAgo(c.lastSeen)}.` : 'It has never connected: enter the server address and password in the charger.'}</p>;
+  }
+
+  return (
+    <div className="control-groups">
+      <section className="control-group" aria-labelledby="h-charging">
+        <h2 id="h-charging" className="section-title">Charging</h2>
+        {session
+          ? <button className="btn" disabled={busy} onClick={() => send({ cmd: 'ocpp.stop' })}>Stop charging</button>
+          : <button className="btn btn-primary" disabled={busy || c.status === 'fault'} onClick={() => send({ cmd: 'ocpp.start' })}>Start charging</button>}
+        <p className="hint">A start from here uses the card GUEST.</p>
+      </section>
+
+      <section className="control-group" aria-labelledby="h-limit">
+        <h2 id="h-limit" className="section-title">Power limit</h2>
+        <form className="inline-form" onSubmit={e => { e.preventDefault(); send({ cmd: 'ocpp.set_limit', kw: Number(kw), phases: 3 }); }}>
+          <Field label="Limit (kW)">
+            {id => <input id={id} type="number" min="1" max={c.maxKw} step="0.1" value={kw} onChange={e => setKw(e.target.value)} required />}
+          </Field>
+          <button className="btn" disabled={busy}>Set limit</button>
+        </form>
+        <div className="actions-left">
+          <button className="btn btn-ghost" disabled={busy} onClick={checkLimit}>Check current limit</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => send({ cmd: 'ocpp.clear_limit', which: 'session' })}>Remove limit</button>
+        </div>
+        {limit && (
+          <p className="quiet" role="status">
+            {limit.limited
+              ? `Limited to ${fmtKw((limit.periods[0]?.limit || 0) / (limit.unit === 'W' ? 1000 : 1))} ${limit.unit === 'W' ? 'kW' : 'A'} right now.`
+              : 'No limit: the charger can use its full power.'}
+          </p>
+        )}
+      </section>
+
+      <section className="control-group" aria-labelledby="h-restart">
+        <h2 id="h-restart" className="section-title">Restart</h2>
+        <button className="btn" disabled={busy} onClick={() => setRestarting(true)}>Restart charger</button>
+        <p className="hint">A soft restart. It reconnects within a minute or two.</p>
+      </section>
+
+      <Confirm open={restarting} title="Restart the charger?" confirmLabel="Restart" busy={busy}
+        onClose={() => setRestarting(false)}
+        onConfirm={() => send({ cmd: 'ocpp.reset', type: 'Soft', confirm: true }).then(() => setRestarting(false))}>
+        <p>{session ? 'A car is charging. The session ends when the charger restarts.' : 'The charger is unavailable for a minute or two.'}</p>
+      </Confirm>
+    </div>
+  );
+}
+
+function ChargerSettings({ c, onChanged }) {
+  const [run, busy] = useAction();
+  const [editing, setEditing] = useState(false);
+  const [f, setF] = useState({ name: c.name, maxKw: String(c.maxKw) });
+  const [newPassword, setNewPassword] = useState(null);
+  const [askPassword, setAskPassword] = useState(false);
+  const [removing, setRemoving] = useState(false);
+
+  async function save(e) {
+    e.preventDefault();
+    const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { name: f.name.trim(), maxKw: Number(f.maxKw) } }), 'Charger saved');
+    if (r) { setEditing(false); onChanged(r); }
+  }
+
+  return (
+    <section className="stack" aria-labelledby="h-settings">
+      <h2 id="h-settings" className="section-title">Charger settings</h2>
+      <div className="actions-left">
+        <button className="btn" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw) }); setEditing(true); }}>Rename or change power</button>
+        <button className="btn" onClick={() => setAskPassword(true)}>New charger password</button>
+        <button className="btn btn-ghost" onClick={() => setRemoving(true)}>Remove charger</button>
+      </div>
+
+      <Dialog title="Charger settings" open={editing} onClose={() => setEditing(false)}>
+        <form className="stack" onSubmit={save}>
+          <Field label="Name">{id => <input id={id} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} required maxLength={80} />}</Field>
+          <Field label="Maximum power (kW)">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={e => setF({ ...f, maxKw: e.target.value })} required />}</Field>
+          <div className="actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button>
+            <button className="btn btn-primary" disabled={busy}>Save</button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Confirm open={askPassword} title="Give the charger a new password?" confirmLabel="Make new password" busy={busy}
+        onClose={() => setAskPassword(false)}
+        onConfirm={async () => {
+          const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}/password`, { method: 'POST' }));
+          setAskPassword(false);
+          if (r) setNewPassword(r);
+        }}>
+        <p>The charger disconnects now and cannot reconnect until the new password is entered in its OCPP settings.</p>
+      </Confirm>
+
+      <Dialog title="New charger password" open={Boolean(newPassword)} onClose={() => setNewPassword(null)}>
+        {newPassword && (
+          <div className="stack">
+            <p>Enter this in the charger now. It is shown only once.</p>
+            <OneTimeSecret label="Server address" value={newPassword.url} />
+            <OneTimeSecret label="Password" value={newPassword.password} />
+            <div className="actions"><button className="btn btn-primary" onClick={() => setNewPassword(null)}>Done</button></div>
+          </div>
+        )}
+      </Dialog>
+
+      <Confirm open={removing} title={`Remove ${c.name}?`} confirmLabel="Remove charger" danger busy={busy}
+        onClose={() => setRemoving(false)}
+        onConfirm={async () => {
+          const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'DELETE' }), 'Charger removed');
+          if (r) window.location.hash = `#/homes/${c.homeId}`;
+        }}>
+        <p>It is disconnected and can no longer connect. Its past sessions stay in the home's history.</p>
+      </Confirm>
+    </section>
+  );
+}
+
+function OcppLog({ c }) {
+  const live = useContext(LiveContext);
+  const log = useResource(() => api(`/chargers/${encodeURIComponent(c.id)}/messages?limit=60`), [c.id]);
+  const [open, setOpen] = useState(null);
+
+  useEffect(() => {
+    const s = live?.socket;
+    if (!s) return undefined;
+    const watch = () => s.emit('watch', c.id);
+    watch();
+    s.on('connect', watch);
+    return () => { s.off('connect', watch); s.emit('unwatch'); };
+  }, [live?.socket, c.id]);
+  useLiveEvent('message', m => m.chargePointId === c.id && log.setData(d => [{ ...m, id: `live-${m.ts}-${Math.random()}` }, ...(d || [])].slice(0, 200)));
+
+  return (
+    <section className="stack" aria-labelledby="h-log">
+      <h2 id="h-log" className="section-title">OCPP messages</h2>
+      {log.error && !log.data && <ErrorBox error={log.error} retry={log.reload} />}
+      {!log.data && !log.error && <Loading what="messages" />}
+      {log.data && log.data.length === 0 && <Empty title="No messages yet">They appear here as soon as the charger connects.</Empty>}
+      {log.data && log.data.length > 0 && (
+        <ol className="log">
+          {log.data.map(m => (
+            <li key={m.id} className={`log-row log-${m.direction}`}>
+              <button className="log-line" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>
+                <span className="log-time">{new Date(m.ts).toLocaleTimeString()}</span>
+                <span className="log-dir">{m.direction === 'inbound' ? 'from charger' : m.direction === 'outbound' ? 'to charger' : m.direction}</span>
+                <span className="log-action">{m.action}</span>
+              </button>
+              {open === m.id && <pre className="log-payload">{JSON.stringify(m.payload, null, 2)}</pre>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export default function Charger({ id, user }) {
+  useTick(15_000);
+  const charger = useResource(() => api(`/chargers/${encodeURIComponent(id)}`), [id]);
+  const home = useResource(() => (charger.data ? api(`/homes/${charger.data.homeId}`) : Promise.resolve(null)), [charger.data?.homeId]);
+  const sessions = useResource(() => api(`/sessions?chargerId=${encodeURIComponent(id)}&limit=1`), [id]);
+
+  useLiveEvent('charger', c => c.id === id && charger.setData(c));
+  useLiveEvent('session', s => s.chargerId === id && sessions.setData([s]));
+
+  // Drivers use their home page; this page is for staff
+  useEffect(() => {
+    if (user.role === 'driver' && charger.data) window.location.replace(`#/homes/${charger.data.homeId}`);
+  }, [user.role, charger.data]);
+
+  if (charger.error && !charger.data) return <ErrorBox error={charger.error} retry={charger.reload} />;
+  if (!charger.data || !home.data) return <Loading what="charger" />;
+  const c = charger.data;
+  const st = chargerState(c);
+  const session = sessions.data?.[0]?.status === 'charging' ? sessions.data[0] : null;
+
+  return (
+    <div className="stack-lg">
+      <div className="page-head">
+        <div>
+          <a className="crumb" href={`#/homes/${home.data.id}`}>{home.data.name}</a>
+          <h1>{c.name}</h1>
+          <p className="quiet">
+            {[`ID ${c.id}`, c.vendor && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`,
+              c.connectionState === 'connected' ? `connected, last message ${fmtAgo(c.lastSeen)}` : `offline, last seen ${fmtAgo(c.lastSeen)}`]
+              .filter(Boolean).join(' · ')}
+          </p>
+        </div>
+        <StateMark state={st} />
+      </div>
+
+      <div className={`charger-now charger-${st.key}`}>
+        {st.key === 'charging' ? (
+          <div className="readout">
+            <span className="readout-value">{fmtKw(c.kw)}<span className="readout-unit">kW</span></span>
+            {session && <span className="readout-side">{fmtKwh(session.energyKwh)} kWh in {fmtDuration(session.startedAt)} · card {session.user || session.idTag}</span>}
+          </div>
+        ) : (
+          <p className="charger-detail">{st.label}{st.detail ? `: ${st.detail}` : ''}. Up to {fmtKw(c.maxKw)} kW.</p>
+        )}
+        {c.lastBoot && <p className="tiny">Last restart {fmtDateTime(c.lastBoot)}</p>}
+      </div>
+
+      {user.role === 'admin' && <Controls c={c} home={home.data} session={session} />}
+      {user.role === 'admin' && <ChargerSettings c={c} onChanged={charger.setData} />}
+      <OcppLog c={c} />
+    </div>
+  );
+}

@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { useResource } from '../hooks';
+import { ErrorBox, fmtAgo, Loading, Tabs } from '../ui';
+import { HomeForm } from './HomeForm';
+import Chargers from './home/Chargers';
+import Sessions from './home/Sessions';
+import Energy from './home/Energy';
+import Cards from './home/Cards';
+import CarProfiles from './home/CarProfiles';
+import Solar from './home/Solar';
+import Activity from './Activity';
+
+export default function Home({ id, tab, user }) {
+  const home = useResource(() => api(`/homes/${id}`), [id]);
+  const [editing, setEditing] = useState(false);
+  const staff = user.role !== 'driver';
+  const admin = user.role === 'admin';
+
+  if (home.error && !home.data) return <ErrorBox error={home.error} retry={home.reload} />;
+  if (!home.data) return <Loading what="home" />;
+  const h = home.data;
+
+  const tabs = [
+    { key: 'chargers', label: 'Chargers' },
+    { key: 'sessions', label: staff ? 'Sessions' : 'My sessions' },
+    { key: 'energy', label: 'Energy' },
+    ...(staff ? [
+      { key: 'cards', label: 'Cards' },
+      { key: 'profiles', label: 'Car profiles' },
+      { key: 'solar', label: 'Solar' },
+      { key: 'activity', label: 'Activity' },
+    ] : []),
+  ];
+  const current = tabs.some(t => t.key === tab) ? tab : 'chargers';
+
+  return (
+    <div className="stack-lg">
+      <div className="page-head">
+        <div>
+          {staff && <a className="crumb" href="#/">Fleet</a>}
+          <h1>{h.name}</h1>
+          <p className="quiet">
+            {[h.address, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`, h.pi ? `Pi ${h.pi.name || h.pi.serial} ${h.pi.online === false ? `offline since ${fmtAgo(h.pi.since)}` : h.pi.online ? 'online' : ''}` : (staff ? 'no Pi' : '')]
+              .filter(Boolean).join(' · ')}
+          </p>
+        </div>
+        {admin && <button className="btn" onClick={() => setEditing(true)}>Edit home</button>}
+      </div>
+      <Tabs tabs={tabs} current={current} base={`#/homes/${h.id}`} />
+      {current === 'chargers' && <Chargers home={h} user={user} />}
+      {current === 'sessions' && <Sessions home={h} user={user} />}
+      {current === 'energy' && <Energy home={h} user={user} />}
+      {current === 'cards' && <Cards home={h} user={user} />}
+      {current === 'profiles' && <CarProfiles home={h} user={user} />}
+      {current === 'solar' && <Solar home={h} user={user} />}
+      {current === 'activity' && <Activity homeId={h.id} embedded />}
+      <HomeForm open={editing} home={h} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); home.reload(); }} />
+    </div>
+  );
+}
