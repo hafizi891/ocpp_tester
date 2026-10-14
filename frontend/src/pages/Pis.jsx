@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { useLiveEvent, useResource, useTick } from '../hooks';
 import { Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, Loading, useAction } from '../ui';
+import { can } from '../perm';
 
 // Raspberry Pis: approve new ones into a home, check their health, print labels.
 
@@ -61,7 +62,8 @@ export default function Pis({ user }) {
   const [checking, setChecking] = useState(null);
   const [removing, setRemoving] = useState(null);
   const [run, busy] = useAction();
-  const admin = user.role === 'admin';
+  const admin = can(user, 'pis.approve');
+  const maintain = can(user, 'pis.maintain');
 
   useLiveEvent('pi', p => pis.setData(d => d && { ...d, devices: d.devices.map(x => (x.serial === p.serial ? { ...x, online: p.online, since: p.since } : x)) }));
 
@@ -82,7 +84,7 @@ export default function Pis({ user }) {
           <h1>Raspberry Pis</h1>
           <p className="quiet">Remote link {pis.data.remote === 'off' ? 'not set up (MQTT_URL)' : pis.data.remote}</p>
         </div>
-        {admin && list.some(p => p.status === 'approved') && <button className="btn" disabled={busy} onClick={printLabels}>Print labels</button>}
+        {can(user, 'pis.labels') && list.some(p => p.status === 'approved') && <button className="btn" disabled={busy} onClick={printLabels}>Print labels</button>}
       </div>
       {list.length === 0 ? (
         <Empty title="No Pi has registered yet">A Pi registers on its first boot with the golden image. It then waits here for approval.</Empty>
@@ -104,7 +106,7 @@ export default function Pis({ user }) {
                   <td>{fmtDateTime(p.registered)}</td>
                   <td className="row-actions">
                     {admin && p.status === 'pending' && <button className="btn btn-small btn-primary" onClick={() => setApproving(p)}>Approve</button>}
-                    {admin && p.status === 'approved' && p.online && <button className="btn btn-small" onClick={() => setChecking(p)}>Check health</button>}
+                    {maintain && p.status === 'approved' && p.online && <button className="btn btn-small" onClick={() => setChecking(p)}>Check health</button>}
                     {admin && <button className="btn btn-small btn-ghost" onClick={() => setRemoving(p)}>Remove</button>}
                   </td>
                 </tr>

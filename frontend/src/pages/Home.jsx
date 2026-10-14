@@ -10,12 +10,13 @@ import Cards from './home/Cards';
 import CarProfiles from './home/CarProfiles';
 import Solar from './home/Solar';
 import Activity from './Activity';
+import { can } from '../perm';
 
 export default function Home({ id, tab, user }) {
   const home = useResource(() => api(`/homes/${id}`), [id]);
   const [editing, setEditing] = useState(false);
   const staff = user.role !== 'driver';
-  const admin = user.role === 'admin';
+  const admin = can(user, 'homes.manage');
 
   if (home.error && !home.data) return <ErrorBox error={home.error} retry={home.reload} />;
   if (!home.data) return <Loading what="home" />;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
 import { Confirm, Dialog, Empty, ErrorBox, Field, Loading, useAction } from '../../ui';
+import { can } from '../../perm';
 
 const BLANK = { name: '', maxKw: '7.4', phases: '3', type: 'always', start: '23:00', end: '07:00', from: '', to: '' };
 
@@ -80,7 +81,8 @@ export default function CarProfiles({ home, user }) {
   const [removing, setRemoving] = useState(null);
   const [target, setTarget] = useState({});
   const [run, busy] = useAction();
-  const admin = user.role === 'admin';
+  const admin = can(user, 'profiles.manage');      // add, edit, remove
+  const canApply = can(user, 'chargers.control');  // send a profile to a charger
 
   const apply = p => {
     const chargerId = target[p.id] || chargers.data?.[0]?.id;
@@ -111,16 +113,16 @@ export default function CarProfiles({ home, user }) {
                 <p className="list-title">{p.name}</p>
                 <p className="quiet">{describe(p)}</p>
               </div>
-              {admin && (
+              {(admin || canApply) && (
                 <div className="row-actions">
-                  {(chargers.data || []).length > 1 && (
+                  {canApply && (chargers.data || []).length > 1 && (
                     <select aria-label={`Charger for ${p.name}`} value={target[p.id] || chargers.data[0].id} onChange={e => setTarget(t => ({ ...t, [p.id]: e.target.value }))}>
                       {chargers.data.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                   )}
-                  <button className="btn btn-small" disabled={busy || !chargers.data?.length} onClick={() => apply(p)}>Apply</button>
-                  <button className="btn btn-small btn-ghost" onClick={() => setEditing(p)}>Edit</button>
-                  <button className="btn btn-small btn-ghost" onClick={() => setRemoving(p)}>Remove</button>
+                  {canApply && <button className="btn btn-small" disabled={busy || !chargers.data?.length} onClick={() => apply(p)}>Apply</button>}
+                  {admin && <button className="btn btn-small btn-ghost" onClick={() => setEditing(p)}>Edit</button>}
+                  {admin && <button className="btn btn-small btn-ghost" onClick={() => setRemoving(p)}>Remove</button>}
                 </div>
               )}
             </li>

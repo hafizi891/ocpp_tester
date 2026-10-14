@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getSession, signIn, signOut } from './api';
+import { getSession, signIn, signOut, refreshUser } from './api';
 import { LiveContext, useLiveSocket, useRoute } from './hooks';
-import { Field, ToastHost } from './ui';
+import { Field, Icon, LogoMark, ToastHost, Wordmark } from './ui';
 import Fleet from './pages/Fleet';
 import Home from './pages/Home';
 import Charger from './pages/Charger';
@@ -9,6 +9,7 @@ import Pis from './pages/Pis';
 import Users from './pages/Users';
 import Setup from './pages/Setup';
 import Activity from './pages/Activity';
+import { can, isHomeowner, managesUsers } from './perm';
 
 function SignIn({ onSignedIn }) {
   const [username, setUsername] = useState('');
@@ -31,46 +32,63 @@ function SignIn({ onSignedIn }) {
 
   return (
     <main className="signin">
-      <form className="signin-card" onSubmit={submit}>
-        <h1 className="signin-brand">Charger CPMS</h1>
-        <p className="quiet">Sign in with the account the operator gave you.</p>
-        <Field label="Username">
-          {id => <input id={id} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required autoFocus />}
-        </Field>
-        <Field label="Password">
-          {id => <input id={id} type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />}
-        </Field>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      </form>
+      <div className="signin-panel">
+        <div className="signin-brand"><LogoMark size={36} /><Wordmark /></div>
+        <form className="signin-card" onSubmit={submit} aria-labelledby="signin-title">
+          <div className="stack-sm">
+            <h1 id="signin-title" className="signin-title">Sign in to your account</h1>
+            <p className="quiet">Charge point management for homes with solar.</p>
+          </div>
+          <Field label="Username">
+            {id => <input id={id} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required autoFocus />}
+          </Field>
+          <Field label="Password">
+            {id => <input id={id} type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />}
+          </Field>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="btn btn-primary btn-wide" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <p className="hint">No account? Ask your SolGrid administrator.</p>
+        </form>
+        <p className="signin-foot tiny">© {new Date().getFullYear()} SolGrid</p>
+      </div>
     </main>
   );
 }
 
+const LIVE_LABEL = { connected: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' };
+
 function Shell({ session, onSignOut, liveState, children }) {
   const { parts } = useRoute();
   const user = session.user;
-  const staff = user.role !== 'driver';
+  const staff = !isHomeowner(user);
   const links = [
-    { href: '#/', label: staff ? 'Fleet' : 'My home', on: !parts[0] || parts[0] === 'homes' || parts[0] === 'chargers' },
-    ...(staff ? [{ href: '#/pis', label: 'Pis', on: parts[0] === 'pis' }] : []),
-    ...(user.role === 'admin' ? [{ href: '#/users', label: 'Users', on: parts[0] === 'users' }] : []),
-    ...(staff ? [{ href: '#/activity', label: 'Activity', on: parts[0] === 'activity' }] : []),
-    ...(user.role === 'admin' ? [{ href: '#/setup', label: 'Setup', on: parts[0] === 'setup' }] : []),
+    { href: '#/', label: staff ? 'Fleet' : 'My home', icon: 'fleet', on: !parts[0] || parts[0] === 'homes' || parts[0] === 'chargers' },
+    ...(can(user, 'pis.view') ? [{ href: '#/pis', label: 'Pis', icon: 'pi', on: parts[0] === 'pis' }] : []),
+    ...(managesUsers(user) ? [{ href: '#/users', label: 'Users', icon: 'users', on: parts[0] === 'users' }] : []),
+    ...(can(user, 'audit.view') ? [{ href: '#/activity', label: 'Activity', icon: 'activity', on: parts[0] === 'activity' }] : []),
+    ...(can(user, 'setup.manage') ? [{ href: '#/setup', label: 'Setup', icon: 'setup', on: parts[0] === 'setup' }] : []),
   ];
+  const live = liveState === 'connected' ? 'ok' : 'warn';
   return (
     <div className="shell">
-      <header className="topbar">
-        <a className="brand" href="#/">Charger CPMS</a>
-        <nav className="nav" aria-label="Main">
-          {links.map(l => <a key={l.href} href={l.href} className={`nav-link${l.on ? ' nav-on' : ''}`} aria-current={l.on ? 'page' : undefined}>{l.label}</a>)}
+      <aside className="sidebar">
+        <a className="brand" href="#/"><LogoMark /><Wordmark /></a>
+        <nav className="side-nav" aria-label="Main">
+          {links.map(l => (
+            <a key={l.href} href={l.href} className={`side-link${l.on ? ' side-on' : ''}`} aria-current={l.on ? 'page' : undefined}>
+              <Icon name={l.icon} />{l.label}
+            </a>
+          ))}
         </nav>
-        <div className="who">
-          {liveState !== 'connected' && <span className="live-warn" role="status">Live updates {liveState}</span>}
-          <span className="who-name">{user.username}<span className="who-role">{user.role === 'read' ? 'support' : user.role}</span></span>
-          <button className="btn btn-ghost btn-small" onClick={onSignOut}>Sign out</button>
+        <div className="side-foot">
+          <span className={`live live-${live}`} role="status"><span className="live-dot" aria-hidden="true" />{LIVE_LABEL[liveState] || liveState}</span>
+          <div className="who">
+            <span className="avatar" aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
+            <span className="who-name">{user.username}<span className="who-role">{user.roleLabel || user.role}</span></span>
+          </div>
+          <button className="btn btn-small side-signout" onClick={onSignOut}>Sign out</button>
         </div>
-      </header>
+      </aside>
       <main className="page">{children}</main>
     </div>
   );
@@ -81,10 +99,10 @@ function Router({ user }) {
   const [section, id, tab] = parts;
   if (section === 'homes' && id) return <Home id={Number(id)} tab={tab || 'chargers'} user={user} />;
   if (section === 'chargers' && id) return <Charger id={decodeURIComponent(id)} user={user} />;
-  if (section === 'pis' && user.role !== 'driver') return <Pis user={user} />;
-  if (section === 'users' && user.role === 'admin') return <Users user={user} />;
-  if (section === 'setup' && user.role === 'admin') return <Setup />;
-  if (section === 'activity' && user.role !== 'driver') return <Activity />;
+  if (section === 'pis' && can(user, 'pis.view')) return <Pis user={user} />;
+  if (section === 'users' && managesUsers(user)) return <Users user={user} />;
+  if (section === 'setup' && can(user, 'setup.manage')) return <Setup />;
+  if (section === 'activity' && can(user, 'audit.view')) return <Activity />;
   return <Fleet user={user} />;
 }
 
@@ -97,6 +115,11 @@ export default function App() {
     window.addEventListener('cpms:signed-out', out);
     return () => window.removeEventListener('cpms:signed-out', out);
   }, []);
+
+  // Pick up role or permission changes made since this tab signed in
+  useEffect(() => {
+    if (session) refreshUser().then(s => s && setSession(s)).catch(() => {});
+  }, [session?.token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!session) return <ToastHost><SignIn onSignedIn={setSession} /></ToastHost>;
   return (

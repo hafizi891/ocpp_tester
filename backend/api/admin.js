@@ -10,12 +10,12 @@ const devices = require('../db/devices');
 const { getSetting, setSetting, audit, auditList } = require('../db/misc');
 const signing = require('../auth/signing');
 const { hashPassword, newPassword } = require('../auth/crypto');
-const { requireAdmin, requireStaff, homeScope } = require('../auth/access');
+const { requirePermission, requirePerson, homeScope, canSeeHome, assertHome } = require('../auth/access');
+const { ROLES, ROLE_LABELS, can, canManageRole, piRole } = require('../auth/permissions');
 const { wrap, intParam, httpError } = require('./util');
 const { labelsHtml } = require('./labels');
 
 const USERNAME = /^[A-Za-z0-9._-]{2,32}$/;
-const ROLES = ['admin', 'read', 'driver'];
 
 module.exports = function adminRoutes(ctx) {
   const r = express.Router();
@@ -31,58 +31,68 @@ module.exports = function adminRoutes(ctx) {
     return ids;
   }
 
-  function checkCard(role, idTag) {
-    if (idTag && idTag.length > 20) throw httpError(400, 'card ID is at most 20 characters (OCPP limit)');
-    if (role === 'driver' && !idTag) throw httpError(400, 'drivers need a charging card ID');
+  function checkRole(user, role) {
+    if (!ROLES.includes(role)) throw httpError(400, `role must be one of ${ROLES.join(', ')}`);
+    if (!canManageRole(user, role)) throw httpError(403, `your account cannot manage ${ROLE_LABELS[role]} accounts`);
   }
 
-  r.get('/users', requireAdmin, wrap(async (req, res) => res.json(await users.list())));
+  // Anyone who may manage some kind of account; each change is checked per role below
+  const managesUsers = (req, res, next) => (
+    ROLES.some(role => canManageRole(req.user, role)) ? next() : res.status(403).json({ error: 'your account is not allowed to do this' }));
 
-  r.post('/users', requireAdmin, wrap(async (req, res) => {
+  r.get('/roles', (req, res) => res.json(ROLES.map(role => ({
+    role, label: ROLE_LABELS[role], canManage: canManageRole(req.user, role), allHomes: ['superadmin', 'staff', 'viewer'].includes(role),
+  }))));
+
+  r.get('/users', requirePerson, managesUsers, wrap(async (req, res) => res.json(await users.list())));
+
+  r.post('/users', requirePerson, managesUsers, wrap(async (req, res) => {
     const b = req.body || {};
     const username = String(b.username || '').trim();
     const role = String(b.role || 'driver');
-    const idTag = String(b.idTag || '').trim();
     if (!USERNAME.test(username)) throw httpError(400, 'username: 2-32 letters, digits, dot, dash or underscore');
-    if (!ROLES.includes(role)) throw httpError(400, 'role must be admin, read or driver');
-    checkCard(role, idTag);
+    checkRole(req.user, role);
     const homeIds = (await homeList(b.homes)) || [];
-    if (role === 'driver' && !homeIds.length) throw httpError(400, 'link the driver to at least one home');
+    if (role === 'driver' && !homeIds.length) throw httpError(400, 'link the homeowner to at least one home');
     const typed = String(b.password || '');
     if (typed && typed.length < 10) throw httpError(400, 'password: at least 10 characters');
     const password = typed || newPassword();
-    await users.create({ username, role, passwordHash: hashPassword(password), idTag, homes: homeIds });
-    await audit(req.user.username, 'user.created', { username, role, idTag: idTag || null, homes: homeIds });
+    // The card is added by the person in the EV Charging app, not here
+    await users.create({ username, role, passwordHash: hashPassword(password), homes: homeIds });
+    await audit(req.user.username, 'user.created', { username, role, homes: homeIds });
     res.status(201).json({ user: await users.get(username), password: typed ? null : password });
   }));
 
-  r.patch('/users/:username', requireAdmin, wrap(async (req, res) => {
+  r.patch('/users/:username', requirePerson, managesUsers, wrap(async (req, res) => {
     const target = await users.get(req.params.username);
     if (!target) throw httpError(404, 'unknown user');
     const b = req.body || {};
     const role = b.role !== undefined ? String(b.role) : target.role;
-    if (!ROLES.includes(role)) throw httpError(400, 'role must be admin, read or driver');
-    if (target.username === req.user.username && role !== 'admin') throw httpError(400, 'you cannot remove your own admin role');
-    const idTag = b.idTag !== undefined ? String(b.idTag).trim() : target.idTag;
-    checkCard(role, idTag);
+    checkRole(req.user, target.role);
+    checkRole(req.user, role);
+    if (target.username === req.user.username && role !== target.role) throw httpError(400, 'you cannot change your own role');
     const homeIds = await homeList(b.homes);
-    if (role === 'driver' && !(homeIds ?? target.homes).length) throw httpError(400, 'link the driver to at least one home');
-    await users.update(target.username, { role, idTag, homes: homeIds });
-    await audit(req.user.username, 'user.updated', { username: target.username, role, idTag: idTag || null, homes: homeIds });
+    if (role === 'driver' && !(homeIds ?? target.homes).length) throw httpError(400, 'link the homeowner to at least one home');
+    await users.update(target.username, { role, idTag: target.idTag, homes: homeIds });
+    await audit(req.user.username, 'user.updated', { username: target.username, role, homes: homeIds });
     res.json({ user: await users.get(target.username) });
   }));
 
-  r.post('/users/:username/password', requireAdmin, wrap(async (req, res) => {
+  r.post('/users/:username/password', requirePerson, managesUsers, wrap(async (req, res) => {
     const target = await users.get(req.params.username);
     if (!target) throw httpError(404, 'unknown user');
+    checkRole(req.user, target.role);
     const password = newPassword();
     await users.setPassword(target.username, hashPassword(password));
     await audit(req.user.username, 'user.password_reset', { username: target.username });
     res.json({ password });
   }));
 
-  r.delete('/users/:username', requireAdmin, wrap(async (req, res) => {
+  r.delete('/users/:username', requirePerson, managesUsers, wrap(async (req, res) => {
     if (req.params.username === req.user.username) throw httpError(400, 'you cannot remove your own account');
+    const target = await users.get(req.params.username);
+    if (!target) throw httpError(404, 'unknown user');
+    checkRole(req.user, target.role);
     if (!(await users.remove(req.params.username))) throw httpError(404, 'unknown user');
     await audit(req.user.username, 'user.removed', { username: req.params.username });
     res.json({ ok: true });
@@ -92,8 +102,9 @@ module.exports = function adminRoutes(ctx) {
 
   const presence = serial => (ctx.remote ? ctx.remote.presence(serial) : null);
 
-  r.get('/devices', requireStaff, wrap(async (req, res) => {
-    const rows = await devices.list();
+  r.get('/devices', requirePermission('pis.view'), wrap(async (req, res) => {
+    const scope = homeScope(req.user);
+    const rows = (await devices.list()).filter(d => (d.homeId ? canSeeHome(req.user, d.homeId) : can(req.user, 'pis.approve') && scope === null));
     res.json({
       remote: ctx.remote ? ctx.remote.state() : 'off',
       devices: rows.map(d => ({ ...d, online: ctx.remote ? Boolean(presence(d.serial)?.online) : null, since: presence(d.serial)?.since || null })),
@@ -102,7 +113,7 @@ module.exports = function adminRoutes(ctx) {
 
   // Approve one Pi (serial) or every pending one ('all'). homeId puts it in a home;
   // newHome: true makes a home named after the Pi.
-  r.post('/devices/:serial/approve', requireAdmin, wrap(async (req, res) => {
+  r.post('/devices/:serial/approve', requirePermission('pis.approve'), requirePerson, wrap(async (req, res) => {
     const b = req.body || {};
     const serial = req.params.serial;
     let targets;
@@ -127,7 +138,7 @@ module.exports = function adminRoutes(ctx) {
     res.json({ approved });
   }));
 
-  r.patch('/devices/:serial', requireAdmin, wrap(async (req, res) => {
+  r.patch('/devices/:serial', requirePermission('pis.approve'), requirePerson, wrap(async (req, res) => {
     const homeId = req.body?.homeId === null ? null : intParam(req.body?.homeId, 'homeId');
     if (homeId !== null && !(await homes.get(homeId))) throw httpError(400, 'unknown home');
     if (!(await devices.setHome(req.params.serial, homeId))) throw httpError(404, 'unknown Pi');
@@ -135,20 +146,21 @@ module.exports = function adminRoutes(ctx) {
     res.json(await devices.get(req.params.serial));
   }));
 
-  r.delete('/devices/:serial', requireAdmin, wrap(async (req, res) => {
+  r.delete('/devices/:serial', requirePermission('pis.approve'), requirePerson, wrap(async (req, res) => {
     if (!(await devices.remove(req.params.serial))) throw httpError(404, 'unknown Pi');
     await audit(req.user.username, 'device.removed', { serial: req.params.serial });
     res.json({ ok: true });
   }));
 
   // Pi commands (pi.health etc.) from the dashboard, through the MQTT link
-  r.post('/devices/:serial/commands', requireAdmin, wrap(async (req, res) => {
+  r.post('/devices/:serial/commands', requirePermission('pis.maintain'), wrap(async (req, res) => {
     if (!ctx.remote) throw httpError(503, 'remote link to the Pis is not set up on this server');
     const d = await devices.get(req.params.serial);
     if (!d || d.status !== 'approved') throw httpError(404, 'unknown Pi');
     const cmd = req.body || {};
     if (typeof cmd.cmd !== 'string' || !/^(pi|wifi)\./.test(cmd.cmd)) throw httpError(400, 'only pi.* and wifi.* commands go to the Pi');
-    const { status, body } = await ctx.remote.command(d.serial, { user: req.user.username, role: req.user.role, id_tag: req.user.idTag || '' }, cmd);
+    if (d.homeId) assertHome(req.user, d.homeId);
+    const { status, body } = await ctx.remote.command(d.serial, { user: req.user.username, role: piRole(req.user.role), id_tag: req.user.idTag || '' }, cmd);
     res.status(status).json(body);
   }));
 
@@ -157,7 +169,7 @@ module.exports = function adminRoutes(ctx) {
   // The file each Pi needs next to ble_wifi/install.sh
   async function backendEnv() {
     return [
-      '# Generated by the CPMS server: copy next to ble_wifi/install.sh',
+      '# Generated by the SolGrid server: copy next to ble_wifi/install.sh',
       `BLE_WIFI_BACKEND_PUBKEY="${signing.publicKeyBase64()}"`,
       `BLE_WIFI_REGISTER_URL="${ctx.publicUrl}/api/devices/register"`,
       `BLE_WIFI_REGISTER_TOKEN="${await getSetting('register_token')}"`,
@@ -172,7 +184,7 @@ module.exports = function adminRoutes(ctx) {
     ].join('\n');
   }
 
-  r.get('/setup', requireAdmin, wrap(async (req, res) => {
+  r.get('/setup', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
     res.json({
       publicUrl: ctx.publicUrl,
       ocppUrl: ctx.ocppUrl,
@@ -182,7 +194,7 @@ module.exports = function adminRoutes(ctx) {
     });
   }));
 
-  r.patch('/setup', requireAdmin, wrap(async (req, res) => {
+  r.patch('/setup', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
     if (req.body?.passHours !== undefined) {
       const h = Number(req.body.passHours);
       if (!Number.isInteger(h) || h < 1 || h > 720) throw httpError(400, 'pass validity: 1 to 720 hours');
@@ -192,7 +204,7 @@ module.exports = function adminRoutes(ctx) {
     res.json({ passHours: await getSetting('pass_hours', 48) });
   }));
 
-  r.post('/setup/rotate-register-token', requireAdmin, wrap(async (req, res) => {
+  r.post('/setup/rotate-register-token', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
     await setSetting('register_token', crypto.randomBytes(24).toString('hex'));
     await audit(req.user.username, 'setup.register_token_rotated', {});
     res.json({ backendEnv: await backendEnv() });
@@ -200,9 +212,13 @@ module.exports = function adminRoutes(ctx) {
 
   // ------------------------------------------------------------- audit log
 
-  r.get('/audit', requireStaff, wrap(async (req, res) => {
+  r.get('/audit', requirePermission('audit.view'), wrap(async (req, res) => {
     let scope = homeScope(req.user);
-    if (req.query.homeId) scope = [intParam(req.query.homeId, 'homeId')];
+    if (req.query.homeId) {
+      const id = intParam(req.query.homeId, 'homeId');
+      assertHome(req.user, id);
+      scope = [id];
+    }
     res.json(await auditList({ homeIds: scope, limit: Number(req.query.limit) || 200 }));
   }));
 
@@ -210,7 +226,7 @@ module.exports = function adminRoutes(ctx) {
 
   // The print page opens in a new tab without the bearer token, so it gets a one-time ticket
   const tickets = new Map();
-  r.post('/labels', requireAdmin, wrap(async (req, res) => {
+  r.post('/labels', requirePermission('pis.labels'), requirePerson, wrap(async (req, res) => {
     const serials = Array.isArray(req.body?.serials) ? req.body.serials.map(String) : [];
     const ticket = crypto.randomBytes(18).toString('base64url');
     for (const [k, t] of tickets) if (t.expires < Date.now()) tickets.delete(k);

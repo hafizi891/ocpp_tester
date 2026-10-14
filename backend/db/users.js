@@ -1,11 +1,14 @@
 'use strict';
 
 const { pool, transaction } = require('./pool');
+const { ROLE_LABELS, permissionsOf } = require('../auth/permissions');
 
 function rowToUser(r, homes = []) {
   return {
     username:  r.username,
     role:      r.role,
+    roleLabel: ROLE_LABELS[r.role] || r.role,
+    permissions: permissionsOf(r.role),
     idTag:     r.id_tag || '',
     homes,
     createdAt: r.created_at,
@@ -44,7 +47,7 @@ async function list() {
 
 async function countByRole() {
   const { rows } = await pool.query('SELECT role, count(*)::int AS n FROM users GROUP BY role');
-  return Object.fromEntries(['admin', 'read', 'driver'].map(r => [r, rows.find(x => x.role === r)?.n || 0]));
+  return Object.fromEntries(require('../auth/permissions').ROLES.map(r => [r, rows.find(x => x.role === r)?.n || 0]));
 }
 
 async function create({ username, role, passwordHash, idTag, homes = [] }) {
@@ -73,6 +76,16 @@ async function setPassword(username, passwordHash) {
   await pool.query('DELETE FROM auth_sessions WHERE username = $1', [username]);
 }
 
+// Username that holds this card, or null
+async function byTag(idTag) {
+  const { rows } = await pool.query('SELECT username FROM users WHERE id_tag = $1', [idTag]);
+  return rows[0]?.username || null;
+}
+
+async function setCard(username, idTag) {
+  await pool.query('UPDATE users SET id_tag = $2 WHERE username = $1', [username, idTag]);
+}
+
 async function remove(username) {
   const { rowCount } = await pool.query('DELETE FROM users WHERE username = $1', [username]);
   return rowCount > 0;
@@ -86,4 +99,4 @@ async function namesByTag(homeId) {
   return new Map(rows.map(r => [r.id_tag, r.username]));
 }
 
-module.exports = { get, getWithHash, list, countByRole, create, update, setPassword, remove, namesByTag };
+module.exports = { get, getWithHash, list, countByRole, create, update, setPassword, remove, namesByTag, byTag, setCard };

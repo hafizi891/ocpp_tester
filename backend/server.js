@@ -1,6 +1,6 @@
 'use strict';
 
-// CPMS server: OCPP 1.6J central system, REST API, live updates and the dashboard
+// SolGrid server: OCPP 1.6J central system, REST API, live updates and the dashboard
 // for every home on one server.
 //
 //   /ocpp/<charger-id>   chargers (WebSocket, Basic Auth)
@@ -46,14 +46,14 @@ async function ensureSettings() {
 // First start: create the admin named in BOOTSTRAP_ADMIN, so someone can sign in
 async function ensureAdmin() {
   const counts = await users.countByRole();
-  if (counts.admin > 0) return;
+  if (counts.superadmin > 0) return;
   if (!config.bootstrapAdmin) {
     log('No admin account yet. Set BOOTSTRAP_ADMIN (and BOOTSTRAP_ADMIN_PASSWORD) or run: node scripts/user.js add <name> --role admin');
     return;
   }
   const password = config.bootstrapPassword || newPassword();
-  await users.create({ username: config.bootstrapAdmin, role: 'admin', passwordHash: hashPassword(password) });
-  await misc.audit('', 'user.created', { username: config.bootstrapAdmin, role: 'admin', bootstrap: true });
+  await users.create({ username: config.bootstrapAdmin, role: 'superadmin', passwordHash: hashPassword(password) });
+  await misc.audit('', 'user.created', { username: config.bootstrapAdmin, role: 'superadmin', bootstrap: true });
   log(`Created admin ${config.bootstrapAdmin}${config.bootstrapPassword ? '' : ` with password ${password} (shown once)`}`);
 }
 
@@ -173,7 +173,7 @@ async function main() {
   ];
 
   server.listen(config.port, config.host, () => {
-    log(`CPMS listening on ${config.host}:${config.port}`);
+    log(`SolGrid listening on ${config.host}:${config.port}`);
     log(`Public URL ${config.publicUrl}; chargers connect to ${ocppUrl}/<charger-id>`);
     log(`Remote link to Pis: ${remote ? config.mqttUrl : 'off (MQTT_URL not set)'}`);
     if (!config.publicUrl.startsWith('https://')) log('WARNING: PUBLIC_URL is not https. Use plain HTTP only for local testing.');

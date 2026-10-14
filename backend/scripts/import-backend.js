@@ -21,6 +21,9 @@ const { hashPassword, newPassword } = require('../auth/crypto');
 const signing = require('../auth/signing');
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+// ble_backend roles: admin installers keep full access as super admins (change them to technician
+// or staff in the dashboard afterwards), read becomes viewer, driver stays driver
+const ROLE_MAP = { admin: 'superadmin', read: 'viewer', driver: 'driver' };
 
 async function main() {
   const [dir, ...args] = process.argv.slice(2);
@@ -69,7 +72,7 @@ async function main() {
     for (const [username, u] of Object.entries(installers)) {
       await c.query(
         `INSERT INTO users (username, role, password_hash, id_tag, created_at) VALUES ($1, $2, $3, $4, COALESCE($5, now()))
-         ON CONFLICT (username) DO NOTHING`, [username, u.role, u.password, u.id_tag || null, u.created || null]);
+         ON CONFLICT (username) DO NOTHING`, [username, ROLE_MAP[u.role] || 'viewer', u.password, u.id_tag || null, u.created || null]);
       const homes = u.chargers ? u.chargers.map(s => homeOf.get(s)).filter(Boolean) : (u.role === 'driver' ? allHomes : []);
       for (const h of new Set(homes)) {
         await c.query('INSERT INTO user_homes (username, home_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [username, h]);

@@ -14,12 +14,13 @@ const ocppDb         = require('../db/ocpp');
 const { audit }      = require('../db/misc');
 const P              = require('../ocpp/profiles');
 const { FIELDS: SOLAR_FIELDS } = require('../ocpp/solar');
+const { can, piRole } = require('../auth/permissions');
 
 class CommandError extends Error {}
 
-const ROLE_ACCESS = { read: ['read'], admin: ['read', 'admin', 'driver'], driver: ['driver'] };
+// Each command needs one permission (auth/permissions.js)
 const COMMANDS = {};
-function command(name, access, fn, { confirm = false } = {}) { COMMANDS[name] = { fn, access, confirm }; }
+function command(name, permission, fn, { confirm = false } = {}) { COMMANDS[name] = { fn, permission, confirm }; }
 
 const REFUSED = { Rejected: 'refused the request', NotSupported: 'does not support this', NotImplemented: 'does not support this' };
 const PROFILE_FAIL = { Rejected: 'rejected the charging limit', NotSupported: 'does not support charging limits' };
@@ -85,7 +86,7 @@ const iso = t => (t ? new Date(t).toISOString() : null);
 
 // ------------------------------------------------------------- read
 
-command('ocpp.overview', 'read', async ctx => {
+command('ocpp.overview', 'chargers.view', async ctx => {
   const points = ctx.hub.list([ctx.home.id]);
   const charge_points = points.map(p => {
     const s = activeSession(ctx, p.id);
@@ -101,7 +102,7 @@ command('ocpp.overview', 'read', async ctx => {
   }];
 });
 
-command('ocpp.sessions', 'read', async (ctx, req) => {
+command('ocpp.sessions', 'chargers.view', async (ctx, req) => {
   const limit = Math.max(1, Math.min(50, intArg(req, 'limit', 10)));
   const chargerId = cpArg(req) ? find(ctx, cpArg(req)).id : undefined;
   const rows = await sessionsDb.list({ homeIds: [ctx.home.id], chargerId, limit });
@@ -111,7 +112,7 @@ command('ocpp.sessions', 'read', async (ctx, req) => {
   })) }];
 });
 
-command('ocpp.messages', 'read', async (ctx, req) => {
+command('ocpp.messages', 'chargers.view', async (ctx, req) => {
   const limit = Math.max(1, Math.min(50, intArg(req, 'limit', 30)));
   const ids = cpArg(req) ? [find(ctx, cpArg(req)).id] : ctx.hub.list([ctx.home.id]).map(p => p.id);
   const rows = ids.length ? await ocppDb.listMessages(ids, limit) : [];
@@ -121,7 +122,7 @@ command('ocpp.messages', 'read', async (ctx, req) => {
   })) }];
 });
 
-command('ocpp.get_config', 'read', async (ctx, req) => {
+command('ocpp.get_config', 'chargers.view', async (ctx, req) => {
   const keys = req.keys || [];
   if (!Array.isArray(keys) || !keys.every(k => typeof k === 'string')) throw new CommandError('keys must be a list of names');
   const r = await send(ctx, cpArg(req), 'GetConfiguration', keys.length ? { key: keys } : {});
@@ -133,7 +134,7 @@ command('ocpp.get_config', 'read', async (ctx, req) => {
   return [`${data.keys.length} settings`, data];
 });
 
-command('ocpp.trigger', 'read', async (ctx, req) => {
+command('ocpp.trigger', 'chargers.view', async (ctx, req) => {
   const message = String(req.message ?? 'StatusNotification');
   if (!TRIGGERABLE.includes(message)) throw new CommandError(`message must be one of ${TRIGGERABLE.join(', ')}`);
   const r = await send(ctx, cpArg(req), 'TriggerMessage', { requestedMessage: message });
@@ -156,24 +157,24 @@ async function stop(ctx, id) {
   return expect(r, { Accepted: '{cp} is stopping the session' }, REFUSED);
 }
 
-command('ocpp.start', 'admin', async (ctx, req) => [await start(ctx, cpArg(req), intArg(req, 'connector', 1), String(req.id_tag ?? '').trim()), null]);
-command('ocpp.stop', 'admin', async (ctx, req) => [await stop(ctx, cpArg(req)), null]);
+command('ocpp.start', 'chargers.control', async (ctx, req) => [await start(ctx, cpArg(req), intArg(req, 'connector', 1), String(req.id_tag ?? '').trim()), null]);
+command('ocpp.stop', 'chargers.control', async (ctx, req) => [await stop(ctx, cpArg(req)), null]);
 
-command('ocpp.unlock', 'admin', async (ctx, req) => {
+command('ocpp.unlock', 'chargers.maintain', async (ctx, req) => {
   const connector = intArg(req, 'connector', 1);
   const r = await send(ctx, cpArg(req), 'UnlockConnector', { connectorId: connector });
   return [expect(r, { Unlocked: `{cp} unlocked connector ${connector}` },
     { UnlockFailed: 'could not unlock the connector', NotSupported: 'has no connector lock' }), null];
 });
 
-command('ocpp.availability', 'admin', async (ctx, req) => {
+command('ocpp.availability', 'chargers.maintain', async (ctx, req) => {
   if (typeof req.available !== 'boolean') throw new CommandError('available must be true or false');
   const word = req.available ? 'available' : 'out of service';
   const r = await send(ctx, cpArg(req), 'ChangeAvailability', { connectorId: intArg(req, 'connector', 0), type: req.available ? 'Operative' : 'Inoperative' });
   return [expect(r, { Accepted: `{cp} is now ${word}`, Scheduled: `{cp} will be ${word} when the current session ends` }, REFUSED), null];
 });
 
-command('ocpp.set_config', 'admin', async (ctx, req) => {
+command('ocpp.set_config', 'chargers.maintain', async (ctx, req) => {
   const key = String(req.key ?? '').trim();
   if (!key) throw new CommandError('key is required');
   const r = await send(ctx, cpArg(req), 'ChangeConfiguration', { key, value: String(req.value ?? '') });
@@ -181,7 +182,7 @@ command('ocpp.set_config', 'admin', async (ctx, req) => {
     { Rejected: `rejected the value for ${key}`, NotSupported: `does not know the key ${key}` }), null];
 });
 
-command('ocpp.reset', 'admin', async (ctx, req) => {
+command('ocpp.reset', 'chargers.maintain', async (ctx, req) => {
   const kind = String(req.type ?? 'Soft');
   if (!['Soft', 'Hard'].includes(kind)) throw new CommandError("type must be 'Soft' or 'Hard'");
   const r = await send(ctx, cpArg(req), 'Reset', { type: kind });
@@ -190,7 +191,7 @@ command('ocpp.reset', 'admin', async (ctx, req) => {
 
 // ------------------------------------------------------------- charging limits
 
-command('ocpp.schedule', 'read', async (ctx, req) => {
+command('ocpp.schedule', 'chargers.view', async (ctx, req) => {
   const duration = Math.max(60, Math.min(86400, intArg(req, 'duration', 3600)));
   const r = await send(ctx, cpArg(req), 'GetCompositeSchedule', { connectorId: intArg(req, 'connector', 1), duration, chargingRateUnit: 'W' });
   if (r.reply.status !== 'Accepted') return ['no limit', { charge_point: r.cp, limited: false, status: r.reply.status }];
@@ -202,7 +203,7 @@ command('ocpp.schedule', 'read', async (ctx, req) => {
   }];
 });
 
-command('ocpp.set_limit', 'admin', async (ctx, req) => {
+command('ocpp.set_limit', 'chargers.control', async (ctx, req) => {
   const kw = numArg(req, 'kw'), phases = intArg(req, 'phases', 3);
   if (!(kw > 0 && kw <= 350)) throw new CommandError('kW must be between 0 and 350');
   if (![1, 3].includes(phases)) throw new CommandError('phases must be 1 or 3');
@@ -210,7 +211,7 @@ command('ocpp.set_limit', 'admin', async (ctx, req) => {
   return [expect(r, { Accepted: `{cp} now limits charging to ${kw} kW (${phases}-phase)` }, PROFILE_FAIL), null];
 });
 
-command('ocpp.set_max_current', 'admin', async (ctx, req) => {
+command('ocpp.set_max_current', 'chargers.control', async (ctx, req) => {
   const amps = numArg(req, 'amps'), phases = intArg(req, 'phases', 3);
   if (!(amps >= 6 && amps <= 80)) throw new CommandError('amps must be between 6 and 80');
   if (![1, 3].includes(phases)) throw new CommandError('phases must be 1 or 3');
@@ -218,7 +219,7 @@ command('ocpp.set_max_current', 'admin', async (ctx, req) => {
   return [expect(r, { Accepted: `{cp} maximum set to ${amps} A (${phases}-phase)` }, PROFILE_FAIL), null];
 });
 
-command('ocpp.clear_limit', 'admin', async (ctx, req) => {
+command('ocpp.clear_limit', 'chargers.control', async (ctx, req) => {
   const payloads = { session: { id: P.SESSION_PROFILE_ID }, max: { chargingProfilePurpose: 'ChargePointMaxProfile' }, all: {} };
   const names = { session: 'session limit', max: 'maximum', all: 'charging limits' };
   const which = String(req.which ?? 'session');
@@ -250,20 +251,20 @@ async function cancelReservation(ctx, id, reservationId) {
   return expect(r, { Accepted: `{cp} cancelled reservation ${reservationId}` }, { Rejected: `has no reservation ${reservationId}` });
 }
 
-command('ocpp.reservations', 'read', async (ctx, req) => ['', { reservations: await reservations(ctx, cpArg(req)) }]);
-command('ocpp.reserve', 'admin', async (ctx, req) => [await reserve(ctx, cpArg(req), intArg(req, 'connector', 1), String(req.id_tag ?? '').trim(), intArg(req, 'minutes', 30)), null]);
-command('ocpp.cancel_reservation', 'admin', async (ctx, req) => [await cancelReservation(ctx, cpArg(req), intArg(req, 'reservation_id', 0)), null]);
+command('ocpp.reservations', 'chargers.view', async (ctx, req) => ['', { reservations: await reservations(ctx, cpArg(req)) }]);
+command('ocpp.reserve', 'chargers.control', async (ctx, req) => [await reserve(ctx, cpArg(req), intArg(req, 'connector', 1), String(req.id_tag ?? '').trim(), intArg(req, 'minutes', 30)), null]);
+command('ocpp.cancel_reservation', 'chargers.control', async (ctx, req) => [await cancelReservation(ctx, cpArg(req), intArg(req, 'reservation_id', 0)), null]);
 
 // ------------------------------------------------------------- maintenance
 
-command('ocpp.update_firmware', 'admin', async (ctx, req) => {
+command('ocpp.update_firmware', 'chargers.maintain', async (ctx, req) => {
   const location = String(req.location ?? '').trim();
   if (!URL_SCHEMES.test(location)) throw new CommandError('location must be an http(s) or ftp(s) URL of the firmware file');
   const r = await send(ctx, cpArg(req), 'UpdateFirmware', { location, retrieveDate: new Date().toISOString(), retries: intArg(req, 'retries', 3) });
   return [`${r.cp} is downloading the firmware. Progress appears in the OCPP log (FirmwareStatusNotification).`, null];
 }, { confirm: true });
 
-command('ocpp.get_diagnostics', 'admin', async (ctx, req) => {
+command('ocpp.get_diagnostics', 'chargers.maintain', async (ctx, req) => {
   const location = String(req.location ?? '').trim();
   if (!URL_SCHEMES.test(location)) throw new CommandError('location must be an http(s) or ftp(s) URL to upload to');
   const r = await send(ctx, cpArg(req), 'GetDiagnostics', { location, retries: 3 });
@@ -279,9 +280,9 @@ async function localListVersion(ctx, id) {
   return [`${r.cp} ${text}`, { version }];
 }
 
-command('ocpp.local_list_version', 'read', async (ctx, req) => localListVersion(ctx, cpArg(req)));
+command('ocpp.local_list_version', 'chargers.view', async (ctx, req) => localListVersion(ctx, cpArg(req)));
 
-command('ocpp.send_local_list', 'admin', async (ctx, req) => {
+command('ocpp.send_local_list', 'chargers.maintain', async (ctx, req) => {
   const tags = await tagsDb.list(ctx.home.id);
   const [, info] = await localListVersion(ctx, cpArg(req));
   if (info.version === -1) throw new CommandError('this charger does not support a local list');
@@ -295,12 +296,12 @@ command('ocpp.send_local_list', 'admin', async (ctx, req) => {
     { Failed: 'could not store the list', NotSupported: 'does not support a local list', VersionMismatch: 'reported a list version mismatch; try again' }), null];
 }, { confirm: true });
 
-command('ocpp.clear_cache', 'admin', async (ctx, req) => {
+command('ocpp.clear_cache', 'chargers.maintain', async (ctx, req) => {
   const r = await send(ctx, cpArg(req), 'ClearCache', {});
   return [expect(r, { Accepted: '{cp} cleared its authorization cache' }, REFUSED), null];
 });
 
-command('ocpp.data_transfer', 'admin', async (ctx, req) => {
+command('ocpp.data_transfer', 'chargers.maintain', async (ctx, req) => {
   const vendorId = String(req.vendor_id ?? '').trim();
   const messageId = String(req.message_id ?? '').trim();
   if (!vendorId) throw new CommandError('vendor_id is required');
@@ -311,7 +312,7 @@ command('ocpp.data_transfer', 'admin', async (ctx, req) => {
   }), { data: r.reply.data }];
 });
 
-command('ocpp.command', 'admin', async (ctx, req) => {
+command('ocpp.command', 'chargers.maintain', async (ctx, req) => {
   const action = String(req.action ?? '');
   if (!ACTIONS.includes(action)) throw new CommandError(`unknown action '${action}'`);
   if (!req.payload || typeof req.payload !== 'object' || Array.isArray(req.payload)) throw new CommandError('payload must be a JSON object');
@@ -319,16 +320,16 @@ command('ocpp.command', 'admin', async (ctx, req) => {
   return [`${r.cp} answered ${action}`, { reply: r.reply }];
 }, { confirm: true });
 
-command('ocpp.force_close', 'admin', async (ctx, req) => {
+command('ocpp.force_close', 'sessions.fix', async (ctx, req) => {
   const s = await sessionsDb.get(Number(req.session_id));
   if (!s || s.homeId !== ctx.home.id) throw new CommandError(`unknown session ${req.session_id}`);
   try { await ctx.hub.forceClose(s.id); } catch (err) { throw new CommandError(err.message); }
-  return [`Session ${s.id} marked as completed in the CPMS (nothing was sent to the charger)`, null];
+  return [`Session ${s.id} marked as completed in SolGrid (nothing was sent to the charger)`, null];
 }, { confirm: true });
 
 // ------------------------------------------------------------- CPMS data
 
-command('cpms.summary', 'read', async ctx => {
+command('cpms.summary', 'chargers.view', async ctx => {
   const midnight = new Date(P.localMidnightIso(ctx.home.timezone));
   const t = await sessionsDb.totals([ctx.home.id], midnight);
   return ['', {
@@ -337,14 +338,14 @@ command('cpms.summary', 'read', async ctx => {
   }];
 });
 
-command('cpms.tags', 'read', async (ctx, req) => {
+command('cpms.tags', 'chargers.view', async (ctx, req) => {
   const rows = await tagsDb.list(ctx.home.id);
   return [`${rows.length} cards`, { total: rows.length, tags: rows.slice(0, intArg(req, 'limit', 200)).map(t => ({
     idTag: t.idTag, status: t.status, expiryDate: iso(t.expiryDate), parentIdTag: t.parentIdTag, note: t.note,
   })) }];
 });
 
-command('cpms.tag_save', 'admin', async (ctx, req) => {
+command('cpms.tag_save', 'cards.manage', async (ctx, req) => {
   const idTag = String(req.id_tag ?? '').trim();
   const status = String(req.status ?? 'Accepted');
   if (!idTag || idTag.length > 20) throw new CommandError('card ID must be 1-20 characters (OCPP limit)');
@@ -353,13 +354,13 @@ command('cpms.tag_save', 'admin', async (ctx, req) => {
   return [`Card ${idTag} saved (${status})`, null];
 });
 
-command('cpms.tag_delete', 'admin', async (ctx, req) => {
+command('cpms.tag_delete', 'cards.manage', async (ctx, req) => {
   const idTag = String(req.id_tag ?? '').trim();
   await tagsDb.remove(ctx.home.id, idTag);
   return [`Card ${idTag} removed`, null];
 });
 
-command('cpms.car_profiles', 'read', async ctx => ['', { profiles: await profilesDb.listCar(ctx.home.id) }]);
+command('cpms.car_profiles', 'chargers.view', async ctx => ['', { profiles: await profilesDb.listCar(ctx.home.id) }]);
 
 function carProfileBody(profile) {
   const name = String(profile.name ?? '').trim();
@@ -373,7 +374,7 @@ function carProfileBody(profile) {
   return { name, maxKw, phases: profile.phases === 1 ? 1 : 3, color: profile.color || null, schedule };
 }
 
-command('cpms.car_profile_save', 'admin', async (ctx, req) => {
+command('cpms.car_profile_save', 'profiles.manage', async (ctx, req) => {
   if (!req.profile || typeof req.profile !== 'object') throw new CommandError('profile must be an object');
   const body = carProfileBody(req.profile);
   if (req.profile.id) {
@@ -386,22 +387,22 @@ command('cpms.car_profile_save', 'admin', async (ctx, req) => {
   return [`Car profile "${body.name}" saved`, null];
 });
 
-command('cpms.car_profile_delete', 'admin', async (ctx, req) => {
+command('cpms.car_profile_delete', 'profiles.manage', async (ctx, req) => {
   const p = await profilesDb.getCar(Number(req.id));
   if (p && p.homeId === ctx.home.id) await profilesDb.deleteCar(p.id);
   return ['Car profile deleted', null];
 });
 
-command('cpms.car_profile_apply', 'admin', async (ctx, req) => {
+command('cpms.car_profile_apply', 'chargers.control', async (ctx, req) => {
   const profile = await profilesDb.getCar(Number(req.id));
   if (!profile || profile.homeId !== ctx.home.id) throw new CommandError(`unknown car profile ${req.id}`);
   const r = await send(ctx, cpArg(req), 'SetChargingProfile', P.carProfilePayload(profile, ctx.home.timezone));
   return [expect(r, { Accepted: `{cp} now uses car profile "${profile.name}" (${profile.maxKw} kW)` }, PROFILE_FAIL), null];
 });
 
-command('cpms.solar', 'read', async ctx => ['', ctx.solar.get(ctx.home.id)]);
+command('cpms.solar', 'chargers.view', async ctx => ['', ctx.solar.get(ctx.home.id)]);
 
-command('cpms.solar_set', 'admin', async (ctx, req) => {
+command('cpms.solar_set', 'solar.manage', async (ctx, req) => {
   if (!req.config || typeof req.config !== 'object') throw new CommandError('config must be an object');
   const changes = Object.fromEntries(Object.entries(req.config).filter(([k]) => SOLAR_FIELDS.includes(k)));
   if (!Object.keys(changes).length) throw new CommandError(`nothing to change; fields: ${SOLAR_FIELDS.join(', ')}`);
@@ -409,19 +410,19 @@ command('cpms.solar_set', 'admin', async (ctx, req) => {
   return ['Solar settings saved', null];
 });
 
-command('cpms.solar_manual', 'admin', async (ctx, req) => {
+command('cpms.solar_manual', 'solar.manage', async (ctx, req) => {
   const kw = numArg(req, 'kw');
   try { await ctx.solar.setManual(ctx.home.id, kw); } catch (err) { throw new CommandError(err.message); }
   return [`Solar output set to ${kw} kW`, null];
 });
 
-command('cpms.solar_clear', 'admin', async ctx => {
+command('cpms.solar_clear', 'solar.manage', async ctx => {
   await ctx.solar.clear(ctx.home.id);
   return ['Solar limit cleared and solar control turned off', null];
 });
 
 // The server keeps an audit log instead of a process log file
-command('cpms.server_log', 'read', async (ctx, req) => {
+command('cpms.server_log', 'chargers.view', async (ctx, req) => {
   const lines = Math.max(10, Math.min(150, intArg(req, 'lines', 60)));
   const { auditList } = require('../db/misc');
   const rows = await auditList({ homeIds: [ctx.home.id], limit: lines });
@@ -436,7 +437,7 @@ function requireTag(ctx) {
   return ctx.user.idTag;
 }
 
-command('driver.status', 'driver', async ctx => {
+command('driver.status', 'charge.own', async ctx => {
   const tag = requireTag(ctx);
   const held = await reservations(ctx);
   const charge_points = ctx.hub.list([ctx.home.id]).map(p => {
@@ -455,14 +456,14 @@ command('driver.status', 'driver', async ctx => {
   return ['', { charge_points }];
 });
 
-command('driver.start', 'driver', async (ctx, req) => {
+command('driver.start', 'charge.own', async (ctx, req) => {
   const tag = requireTag(ctx);
   const point = find(ctx, cpArg(req));
   if (activeSession(ctx, point.id)) throw new CommandError(`${point.id} is already charging another car`);
   return [await start(ctx, point.id, intArg(req, 'connector', 1), tag), null];
 });
 
-command('driver.stop', 'driver', async (ctx, req) => {
+command('driver.stop', 'charge.own', async (ctx, req) => {
   const tag = requireTag(ctx);
   const point = find(ctx, cpArg(req));
   const s = activeSession(ctx, point.id);
@@ -471,7 +472,7 @@ command('driver.stop', 'driver', async (ctx, req) => {
   return [await stop(ctx, point.id), null];
 });
 
-command('driver.history', 'driver', async (ctx, req) => {
+command('driver.history', 'charge.own', async (ctx, req) => {
   const tag = requireTag(ctx);
   const rows = await sessionsDb.list({ homeIds: [ctx.home.id], idTag: tag, limit: Math.max(1, Math.min(50, intArg(req, 'limit', 20))) });
   return ['', { sessions: rows.map(r => ({
@@ -479,7 +480,7 @@ command('driver.history', 'driver', async (ctx, req) => {
   })) }];
 });
 
-command('driver.reserve', 'driver', async (ctx, req) => {
+command('driver.reserve', 'charge.own', async (ctx, req) => {
   const tag = requireTag(ctx);
   const minutes = intArg(req, 'minutes', 30);
   if (!(minutes >= 5 && minutes <= 60)) throw new CommandError('drivers can reserve for 5 to 60 minutes');
@@ -488,7 +489,7 @@ command('driver.reserve', 'driver', async (ctx, req) => {
   return [await reserve(ctx, cpArg(req), intArg(req, 'connector', 1), tag, minutes), null];
 });
 
-command('driver.cancel_reservation', 'driver', async (ctx, req) => {
+command('driver.cancel_reservation', 'charge.own', async (ctx, req) => {
   const tag = requireTag(ctx);
   const id = intArg(req, 'reservation_id', 0);
   const held = await reservations(ctx, cpArg(req));
@@ -510,7 +511,9 @@ async function run(ctx, req) {
   if (FORWARDED.test(name)) {
     if (!ctx.device) return { status: 200, body: { ...result, msg: 'this home has no Pi, so Pi and Wi-Fi commands are not available' } };
     if (!ctx.remote) return { status: 503, body: { error: 'remote link to the Pis is not set up on this server' } };
-    const caller = { user: ctx.user.username, role: ctx.user.role, id_tag: ctx.user.idTag || '' };
+    // The Pi checks its own access levels; homeowners never reach pi.* or wifi.*
+    if (!can(ctx.user, 'pis.view')) throw new CommandError(`your account is not allowed to use ${name}`);
+    const caller = { user: ctx.user.username, role: piRole(ctx.user.role), id_tag: ctx.user.idTag || '' };
     return ctx.remote.command(ctx.device.serial, caller, req);
   }
 
@@ -518,11 +521,11 @@ async function run(ctx, req) {
   try {
     const entry = COMMANDS[name];
     if (!entry) throw new CommandError(`unknown cmd '${name}'`);
-    if (!(ROLE_ACCESS[ctx.user.role] || []).includes(entry.access)) throw new CommandError(`${name} needs ${entry.access} access`);
+    if (!can(ctx.user, entry.permission)) throw new CommandError(`your account is not allowed to use ${name}`);
     if (entry.confirm && req.confirm !== true) throw new CommandError(`${name} needs "confirm": true`);
     [result.msg, data] = await entry.fn(ctx, req);
     result.ok = true;
-    if (entry.access === 'admin' || name.startsWith('driver.') && !['driver.status', 'driver.history'].includes(name)) {
+    if (entry.permission !== 'chargers.view' && !['driver.status', 'driver.history'].includes(name)) {
       audit(ctx.user.username, name, { charge_point: req.charge_point || null }, ctx.home.id).catch(() => {});
     }
   } catch (err) {

@@ -55,6 +55,16 @@ export async function signIn(username, password) {
   return s;
 }
 
+// The account as the server sees it now (role and permissions can change while signed in)
+export async function refreshUser() {
+  const s = getSession();
+  if (!s) return null;
+  const { user } = await api('/me');
+  const next = { ...s, user };
+  setSession(next);
+  return next;
+}
+
 export async function signOut() {
   try { await api('/logout', { method: 'POST' }); } catch { /* already gone */ }
   setSession(null);

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useLiveEvent, useResource } from '../../hooks';
 import { Confirm, Empty, ErrorBox, fmtDateTime, fmtDuration, fmtKwh, fmtRm, Loading, useAction } from '../../ui';
+import { can } from '../../perm';
 
 const REASONS = { Local: 'Stopped at charger', Remote: 'Stopped from app', EVDisconnected: 'Car unplugged', PowerLoss: 'Power cut', Reboot: 'Charger restarted', Other: 'Other' };
 
@@ -43,7 +44,7 @@ export default function Sessions({ home, user }) {
               <th scope="col" className="num">Est. cost</th>
               <th scope="col">Duration</th>
               <th scope="col">Ended</th>
-              {user.role === 'admin' && <th scope="col"><span className="sr-only">Actions</span></th>}
+              {can(user, 'sessions.fix') && <th scope="col"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -56,7 +57,7 @@ export default function Sessions({ home, user }) {
                 <td className="num">{fmtRm(s.amount)}</td>
                 <td>{fmtDuration(s.startedAt, s.stoppedAt)}</td>
                 <td>{s.status === 'charging' ? <span className="state state-charging"><span className="state-dot" aria-hidden="true" />Charging</span> : REASONS[s.stopReason] || s.stopReason || 'Finished'}</td>
-                {user.role === 'admin' && (
+                {can(user, 'sessions.fix') && (
                   <td>{s.status === 'charging' && <button className="btn btn-small btn-ghost" onClick={() => setClosing(s)}>Mark finished</button>}</td>
                 )}
               </tr>

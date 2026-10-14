@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
 import { Confirm, Dialog, Empty, ErrorBox, Field, fmtDateTime, Loading, useAction } from '../../ui';
+import { can } from '../../perm';
 
 const STATUSES = { Accepted: 'Allowed', Blocked: 'Blocked', Expired: 'Expired', Invalid: 'Invalid' };
 
@@ -48,7 +49,7 @@ export default function Cards({ home, user }) {
   const [editing, setEditing] = useState(null);   // card, or {} for a new one
   const [removing, setRemoving] = useState(null);
   const [run, busy] = useAction();
-  const admin = user.role === 'admin';
+  const admin = can(user, 'cards.manage');
 
   async function remove() {
     await run(() => api(`/homes/${home.id}/id-tags/${encodeURIComponent(removing.idTag)}`, { method: 'DELETE' }), `Card ${removing.idTag} removed`);

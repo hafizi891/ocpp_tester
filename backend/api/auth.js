@@ -9,7 +9,8 @@ const sessions = require('../auth/sessions');
 const signing  = require('../auth/signing');
 const devices  = require('../db/devices');
 const { getSetting, audit } = require('../db/misc');
-const { requireUser, isStaff, homeScope } = require('../auth/access');
+const { requireUser, seesAllHomes, homeScope, requirePerson } = require('../auth/access');
+const { piRole } = require('../auth/permissions');
 const { parsePublicKey, safeEqual } = require('../auth/crypto');
 const { verifyPi } = require('../auth/piAuth');
 const homes    = require('../db/homes');
@@ -54,8 +55,24 @@ module.exports = function authRoutes({ log, hub }) {
 
   r.get('/me', requireUser, (req, res) => res.json({ user: req.user }));
 
+  // The signed-in person adds, changes or removes their own charging card (from the EV Charging app).
+  // A card belongs to one account only. Afterwards the app fetches a new pass, which carries the card.
+  r.post('/me/card', requireUser, requirePerson, wrap(async (req, res) => {
+    const idTag = String(req.body?.idTag ?? '').trim();
+    if (idTag && !/^[\x21-\x7e]{1,20}$/.test(idTag)) {
+      throw httpError(400, 'card ID: 1 to 20 letters, digits or symbols, no spaces (OCPP limit)');
+    }
+    if (idTag) {
+      const owner = await users.byTag(idTag);
+      if (owner && owner !== req.user.username) throw httpError(409, 'this card is already registered to another account');
+    }
+    await users.setCard(req.user.username, idTag || null);
+    await audit(req.user.username, idTag ? 'user.card_set' : 'user.card_removed', { idTag: idTag || null });
+    res.json({ user: await users.get(req.user.username) });
+  }));
+
   // Signed pass for the apps' Bluetooth sessions with the Pis
-  r.post('/pass', requireUser, wrap(async (req, res) => {
+  r.post('/pass', requireUser, requirePerson, wrap(async (req, res) => {
     const user = req.user;
     const appKey = parsePublicKey(req.body?.app_key);
     const passHours = await getSetting('pass_hours', 48);
@@ -64,13 +81,14 @@ module.exports = function authRoutes({ log, hub }) {
     const pass = {
       v: 2,
       installer: user.username,
-      role: user.role,
+      role: piRole(user.role),   // the Pi knows admin / read / driver
       iat: now,
       exp: now + passHours * 3600,
       app_key: appKey.toString('base64'),
       jti: crypto.randomBytes(8).toString('hex'),
       // Staff may open every Pi; anyone else only the Pis of their homes
-      ...(isStaff(user) ? {} : { chargers: reachable.map(d => d.serial) }),
+      // Everyone but all-homes staff is limited to the Pis of their homes
+      ...(seesAllHomes(user) ? {} : { chargers: reachable.map(d => d.serial) }),
       ...(user.idTag ? { id_tag: user.idTag } : {}),
     };
     const bytes = Buffer.from(JSON.stringify(pass));
@@ -80,7 +98,7 @@ module.exports = function authRoutes({ log, hub }) {
       signature: signing.sign(bytes).toString('base64'),
       expires_at: new Date(pass.exp * 1000).toISOString(),
       installer: user.username,
-      role: user.role,
+      role: piRole(user.role),
       devices: reachable.map(d => ({ serial: d.serial, name: d.name, public_key: d.publicKey, model: d.model, hostname: d.hostname })),
     });
   }));

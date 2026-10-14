@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { api, siteCommand } from '../../api';
 import { useLiveEvent, useResource, useTick } from '../../hooks';
 import { chargerState, Dialog, Empty, ErrorBox, Field, fmtDuration, fmtKw, fmtKwh, Loading, OneTimeSecret, StateMark, useAction } from '../../ui';
+import { can } from '../../perm';
 
 function ChargerCard({ c, session, home, user, onChanged }) {
   const [run, busy] = useAction();
   const st = chargerState(c);
-  const admin = user.role === 'admin';
+  const admin = can(user, 'chargers.control');
   const driver = user.role === 'driver';
   const mine = driver && session && session.idTag === user.idTag;
   const online = c.connectionState === 'connected';
@@ -99,10 +100,10 @@ export default function Chargers({ home, user }) {
 
   return (
     <section className="stack">
-      {user.role === 'admin' && <div className="actions-left"><button className="btn" onClick={() => setAdding(true)}>Add charger</button></div>}
+      {can(user, 'chargers.manage') && <div className="actions-left"><button className="btn" onClick={() => setAdding(true)}>Add charger</button></div>}
       {list.data.length === 0 ? (
         <Empty title="No charger in this home yet">
-          {user.role === 'admin' ? 'Add the charger here, then enter the address and password it shows into the charger.' : 'The operator adds the charger when it is installed.'}
+          {can(user, 'chargers.manage') ? 'Add the charger here, then enter the address and password it shows into the charger.' : 'The operator adds the charger when it is installed.'}
         </Empty>
       ) : (
         <div className="charger-grid">

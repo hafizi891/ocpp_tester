@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
 import { ErrorBox, Field, fmtAgo, fmtKw, Loading, useAction } from '../../ui';
+import { can } from '../../perm';
 
 export default function Solar({ home, user }) {
   const solar = useResource(() => api(`/homes/${home.id}/solar`), [home.id]);
   const [f, setF] = useState(null);
   const [manual, setManual] = useState('');
   const [run, busy] = useAction();
-  const admin = user.role === 'admin';
+  const admin = can(user, 'solar.manage');
 
   if (solar.error && !solar.data) return <ErrorBox error={solar.error} retry={solar.reload} />;
   if (!solar.data) return <Loading what="solar settings" />;

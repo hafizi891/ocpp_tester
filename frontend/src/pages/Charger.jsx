@@ -5,10 +5,11 @@ import {
   chargerState, Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, fmtDuration, fmtKw, fmtKwh,
   Loading, OneTimeSecret, StateMark, useAction,
 } from '../ui';
+import { can } from '../perm';
 
 // One charger: what it is doing now, the everyday controls, and its OCPP log.
 
-function Controls({ c, home, session }) {
+function Controls({ c, home, session, canRestart }) {
   const [run, busy] = useAction();
   const [kw, setKw] = useState('');
   const [limit, setLimit] = useState(null);
@@ -56,11 +57,13 @@ function Controls({ c, home, session }) {
         )}
       </section>
 
-      <section className="control-group" aria-labelledby="h-restart">
-        <h2 id="h-restart" className="section-title">Restart</h2>
-        <button className="btn" disabled={busy} onClick={() => setRestarting(true)}>Restart charger</button>
-        <p className="hint">A soft restart. It reconnects within a minute or two.</p>
-      </section>
+      {canRestart && (
+        <section className="control-group" aria-labelledby="h-restart">
+          <h2 id="h-restart" className="section-title">Restart</h2>
+          <button className="btn" disabled={busy} onClick={() => setRestarting(true)}>Restart charger</button>
+          <p className="hint">A soft restart. It reconnects within a minute or two.</p>
+        </section>
+      )}
 
       <Confirm open={restarting} title="Restart the charger?" confirmLabel="Restart" busy={busy}
         onClose={() => setRestarting(false)}
@@ -224,9 +227,9 @@ export default function Charger({ id, user }) {
         {c.lastBoot && <p className="tiny">Last restart {fmtDateTime(c.lastBoot)}</p>}
       </div>
 
-      {user.role === 'admin' && <Controls c={c} home={home.data} session={session} />}
-      {user.role === 'admin' && <ChargerSettings c={c} onChanged={charger.setData} />}
-      <OcppLog c={c} />
+      {can(user, 'chargers.control') && <Controls c={c} home={home.data} session={session} canRestart={can(user, 'chargers.maintain')} />}
+      {can(user, 'chargers.manage') && <ChargerSettings c={c} onChanged={charger.setData} />}
+      {can(user, 'ocpp.log') && <OcppLog c={c} />}
     </div>
   );
 }

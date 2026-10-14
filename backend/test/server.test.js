@@ -24,10 +24,14 @@ test.before(async () => {
   pwB1 = (await srv.api('POST', '/api/chargers', { id: 'B1', homeId: homeB.id }, admin)).data.password;
 
   for (const [username, idTag, homes] of [['drivera', 'TAG-A', [homeA.id]], ['drivera2', 'TAG-A2', [homeA.id]], ['driverb', 'TAG-B', [homeB.id]]]) {
-    const r = await srv.api('POST', '/api/users', { username, role: 'driver', idTag, homes, password: `${username}-password` }, admin);
+    const r = await srv.api('POST', '/api/users', { username, role: 'driver', homes, password: `${username}-password` }, admin);
     assert.equal(r.status, 201, JSON.stringify(r.data));
+    // The homeowner adds their own card in the app
+    const t = await srv.login(username, `${username}-password`);
+    const c = await srv.api('POST', '/api/me/card', { idTag }, t);
+    assert.equal(c.status, 200, JSON.stringify(c.data));
   }
-  await srv.api('POST', '/api/users', { username: 'support', role: 'read', password: 'support-password' }, admin);
+  await srv.api('POST', '/api/users', { username: 'support', role: 'viewer', password: 'support-password' }, admin);
   driverA = await srv.login('drivera', 'drivera-password');
   driverA2 = await srv.login('drivera2', 'drivera2-password');
   driverB = await srv.login('driverb', 'driverb-password');
@@ -130,7 +134,7 @@ test('read-only staff can look but not change', async () => {
   assert.equal(r.data.data.charge_points[0].connection, 'connected');
   r = await cmd(reader, homeA, { cmd: 'ocpp.reset', confirm: true });
   assert.equal(r.data.ok, false);
-  assert.match(r.data.msg, /needs admin access/);
+  assert.match(r.data.msg, /not allowed/);
   assert.equal((await srv.api('POST', '/api/chargers/A1/commands', { action: 'Reset', payload: { type: 'Soft' } }, reader)).status, 403);
   assert.equal((await srv.api('POST', '/api/homes', { name: 'x' }, reader)).status, 403);
 });
@@ -326,4 +330,76 @@ test('a Pi proxy can connect for its own home\'s chargers only, signed with its 
   assert.ok(list.driverTags.includes('TAG-A') && !list.driverTags.includes('TAG-B'));
   assert.ok(list.chargers.includes('A9') && !list.chargers.includes('B1'));
   assert.equal((await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('ocpp', '') } })).status, 401);
+});
+
+test('roles: staff, technician and viewer each get only their part', async () => {
+  const mk = async (username, role, extra = {}) => {
+    const r = await srv.api('POST', '/api/users', { username, role, password: `${username}-password`, ...extra }, admin);
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+    return srv.login(username, `${username}-password`);
+  };
+  const office = await mk('office', 'staff');
+  const tech = await mk('tech', 'technician', { homes: [homeA.id] });
+
+  // Staff: manage homeowners and technicians, never staff or super admins
+  assert.equal((await srv.api('POST', '/api/users', { username: 'newtech', role: 'technician', homes: [homeB.id], password: 'newtech-password' }, office)).status, 201);
+  assert.equal((await srv.api('POST', '/api/users', { username: 'boss2', role: 'superadmin', password: 'boss2-password-x' }, office)).status, 403);
+  assert.equal((await srv.api('POST', '/api/users', { username: 'office2', role: 'staff', password: 'office2-password' }, office)).status, 403);
+  assert.equal((await srv.api('POST', '/api/users/boss/password', undefined, office)).status, 403);
+  // Staff: day-to-day home work, but no server setup and no maintenance commands
+  assert.equal((await srv.api('POST', '/api/homes', { name: 'Office made' }, office)).status, 201);
+  assert.equal((await srv.api('GET', '/api/setup', undefined, office)).status, 403);
+  let r = await cmd(office, homeA, { cmd: 'ocpp.get_config', charge_point: 'A1' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  r = await cmd(office, homeA, { cmd: 'ocpp.reset', confirm: true });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /not allowed/);
+
+  // Technician: only the assigned home, hands-on commands there, no accounts or homes
+  assert.deepEqual((await srv.api('GET', '/api/homes', undefined, tech)).data.map(h => h.id), [homeA.id]);
+  assert.equal((await srv.api('GET', '/api/chargers/B1', undefined, tech)).status, 404);
+  assert.equal((await cmd(tech, homeB, { cmd: 'ocpp.overview' })).status, 403);
+  r = await cmd(tech, homeA, { cmd: 'ocpp.set_config', charge_point: 'A1', key: 'HeartbeatInterval', value: '60' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.equal((await srv.api('POST', '/api/homes', { name: 'nope' }, tech)).status, 403);
+  assert.equal((await srv.api('GET', '/api/users', undefined, tech)).status, 403);
+  assert.ok((await srv.api('GET', `/api/homes/${homeA.id}/id-tags`, undefined, tech)).status === 200);
+  assert.equal((await srv.api('PUT', `/api/homes/${homeA.id}/id-tags/X1`, { status: 'Accepted' }, tech)).status, 403);
+  // A technician sees every session of the assigned home, not only their own card's
+  assert.ok((await srv.api('GET', `/api/sessions?homeId=${homeA.id}`, undefined, tech)).data.some(s => s.idTag === 'TAG-A'));
+  // The Pi only knows admin / read / driver: a technician's pass says admin, limited to their homes' Pis
+  const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
+  const pass = await srv.api('POST', '/api/pass', { app_key: raw }, tech);
+  assert.equal(JSON.parse(Buffer.from(pass.data.pass, 'base64')).role, 'admin');
+  assert.ok(pass.data.devices.every(d => d.serial === 'PI0001' || d.serial === 'PROXYPI1'));
+  assert.ok(Array.isArray(JSON.parse(Buffer.from(pass.data.pass, 'base64')).chargers));
+
+  // Viewer: sees, cannot change; its pass is read-only on the Pi
+  const viewerPass = await srv.api('POST', '/api/pass', { app_key: raw }, reader);
+  assert.equal(JSON.parse(Buffer.from(viewerPass.data.pass, 'base64')).role, 'read');
+  assert.equal((await srv.api('PATCH', `/api/homes/${homeA.id}`, { name: 'x' }, reader)).status, 403);
+
+  // The account lists its role and permissions, for the dashboard to show the right controls
+  const me = (await srv.api('GET', '/api/me', undefined, tech)).data.user;
+  assert.equal(me.roleLabel, 'Technician');
+  assert.ok(me.permissions.includes('chargers.maintain') && !me.permissions.includes('homes.manage'));
+});
+
+test('people add their own card in the app; a card belongs to one account only', async () => {
+  const t = await srv.login('drivera2', 'drivera2-password');
+  // Someone else's card is refused
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: 'TAG-A' }, t)).status, 409);
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: 'has space' }, t)).status, 400);
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: 'X'.repeat(21) }, t)).status, 400);
+  // Change, then remove, then put back
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: 'TAG-A2-NEW' }, t)).data.user.idTag, 'TAG-A2-NEW');
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: '' }, t)).data.user.idTag, '');
+  assert.equal((await srv.api('POST', '/api/me/card', { idTag: 'TAG-A2' }, t)).data.user.idTag, 'TAG-A2');
+  // Staff cannot set someone's card from the dashboard: it is ignored
+  await srv.api('PATCH', '/api/users/drivera2', { idTag: 'STAFF-SET' }, admin);
+  assert.equal((await srv.api('GET', '/api/me', undefined, t)).data.user.idTag, 'TAG-A2');
+  // A homeowner can now be created without a card
+  assert.equal((await srv.api('POST', '/api/users', { username: 'nocard', role: 'driver', homes: [homeA.id], password: 'nocard-password' }, admin)).status, 201);
 });

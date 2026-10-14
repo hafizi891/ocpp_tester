@@ -15,7 +15,7 @@ const ocppDb     = require('../db/ocpp');
 const { audit }  = require('../db/misc');
 const P          = require('../ocpp/profiles');
 const { hashPassword, newPassword } = require('../auth/crypto');
-const { homeScope, assertHome, isStaff, requireAdmin, requireStaff } = require('../auth/access');
+const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson } = require('../auth/access');
 const { wrap, intParam, optionalString, httpError } = require('./util');
 
 const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx'];
@@ -43,7 +43,7 @@ module.exports = function homeRoutes(ctx) {
   const loadCharger = req => chargerFor(req.user, req.params.chargerId);
 
   // Drivers only ever see sessions of their own card
-  const ownTag = user => (isStaff(user) ? undefined : user.idTag || '\u0000none');
+  const ownTag = user => (ownCardOnly(user) ? user.idTag || '\u0000none' : undefined);
 
   function homeBody(b, partial) {
     const out = {
@@ -75,20 +75,20 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ...home, pi: pi ? { serial: pi.serial, name: pi.name, online: p ? p.online : null, since: p?.since || null } : null });
   }));
 
-  r.post('/homes', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes', requirePermission('homes.manage'), wrap(async (req, res) => {
     const home = await homes.create(homeBody(req.body || {}, false));
     await audit(req.user.username, 'home.created', { name: home.name }, home.id);
     res.status(201).json(home);
   }));
 
-  r.patch('/homes/:homeId', requireAdmin, wrap(async (req, res) => {
+  r.patch('/homes/:homeId', requirePermission('homes.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const updated = await homes.update(home.id, homeBody(req.body || {}, true));
     await audit(req.user.username, 'home.updated', req.body || {}, home.id);
     res.json(updated);
   }));
 
-  r.delete('/homes/:homeId', requireAdmin, wrap(async (req, res) => {
+  r.delete('/homes/:homeId', requirePermission('homes.delete'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const result = await homes.remove(home.id);
     if (!result.ok) throw httpError(409, result.reason);
@@ -141,7 +141,7 @@ module.exports = function homeRoutes(ctx) {
   }));
 
   // The password is shown once; the charger is configured with it (Basic Auth)
-  r.post('/chargers', requireAdmin, wrap(async (req, res) => {
+  r.post('/chargers', requirePermission('chargers.manage'), wrap(async (req, res) => {
     const b = req.body || {};
     const id = String(b.id || '').trim();
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(id)) throw httpError(400, 'charger id: 1-48 letters, digits, dot, dash or underscore (the OCPP identity)');
@@ -156,7 +156,7 @@ module.exports = function homeRoutes(ctx) {
     res.status(201).json({ charger: hub.view(hub.get(id)), password, url: `${ctx.ocppUrl}/${id}` });
   }));
 
-  r.patch('/chargers/:chargerId', requireAdmin, wrap(async (req, res) => {
+  r.patch('/chargers/:chargerId', requirePermission('chargers.manage'), wrap(async (req, res) => {
     const c = loadCharger(req);
     const b = req.body || {};
     const maxKw = b.maxKw === undefined ? undefined : Number(b.maxKw);
@@ -169,7 +169,7 @@ module.exports = function homeRoutes(ctx) {
     res.json(hub.view(hub.get(c.id)));
   }));
 
-  r.post('/chargers/:chargerId/password', requireAdmin, wrap(async (req, res) => {
+  r.post('/chargers/:chargerId/password', requirePermission('chargers.manage'), requirePerson, wrap(async (req, res) => {
     const c = loadCharger(req);
     const password = newPassword();
     await chargers.setPassword(c.id, hashPassword(password));
@@ -179,7 +179,7 @@ module.exports = function homeRoutes(ctx) {
     res.json({ password, url: `${ctx.ocppUrl}/${c.id}` });
   }));
 
-  r.delete('/chargers/:chargerId', requireAdmin, wrap(async (req, res) => {
+  r.delete('/chargers/:chargerId', requirePermission('chargers.manage'), wrap(async (req, res) => {
     const c = loadCharger(req);
     await chargers.remove(c.id);
     await hub.reload(c.id);
@@ -189,7 +189,7 @@ module.exports = function homeRoutes(ctx) {
 
   // Send any OCPP 1.6 command. wait=true waits for the charger's answer (refused while offline);
   // otherwise it is queued and may be delivered when the charger reconnects (within CMD_PENDING_TTL_S).
-  r.post('/chargers/:chargerId/commands', requireAdmin, wrap(async (req, res) => {
+  r.post('/chargers/:chargerId/commands', requirePermission('chargers.maintain'), wrap(async (req, res) => {
     const c = loadCharger(req);
     const action = String(req.body?.action || '');
     if (!/^[A-Za-z]{3,40}$/.test(action)) throw httpError(400, 'action is required');
@@ -201,12 +201,12 @@ module.exports = function homeRoutes(ctx) {
     res.status(202).json(hub.send(c.id, action, payload, { requestedBy: req.user.username }));
   }));
 
-  r.get('/chargers/:chargerId/commands', requireStaff, wrap(async (req, res) => {
+  r.get('/chargers/:chargerId/commands', requirePermission('ocpp.log'), wrap(async (req, res) => {
     const c = loadCharger(req);
     res.json(await ocppDb.listCommands([c.id], Number(req.query.limit) || 80));
   }));
 
-  r.get('/chargers/:chargerId/messages', requireStaff, wrap(async (req, res) => {
+  r.get('/chargers/:chargerId/messages', requirePermission('ocpp.log'), wrap(async (req, res) => {
     const c = loadCharger(req);
     res.json(await ocppDb.listMessages([c.id], Number(req.query.limit) || 80));
   }));
@@ -232,7 +232,7 @@ module.exports = function homeRoutes(ctx) {
     res.json(rows.map(s => ({ ...s, user: names.get(s.homeId)?.get(s.idTag) || s.idTag })));
   }));
 
-  r.post('/sessions/:id/force-close', requireAdmin, wrap(async (req, res) => {
+  r.post('/sessions/:id/force-close', requirePermission('sessions.fix'), wrap(async (req, res) => {
     const s = await sessionsDb.get(intParam(req.params.id, 'session id'));
     if (!s) throw httpError(404, 'session not found');
     assertHome(req.user, s.homeId);
@@ -279,11 +279,11 @@ module.exports = function homeRoutes(ctx) {
 
   // ------------------------------------------------------------- RFID cards
 
-  r.get('/homes/:homeId/id-tags', requireStaff, wrap(async (req, res) => {
+  r.get('/homes/:homeId/id-tags', requirePermission('cards.view'), wrap(async (req, res) => {
     res.json(await tags.list((await loadHome(req)).id));
   }));
 
-  r.put('/homes/:homeId/id-tags/:idTag', requireAdmin, wrap(async (req, res) => {
+  r.put('/homes/:homeId/id-tags/:idTag', requirePermission('cards.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const idTag = String(req.params.idTag).trim();
     const b = req.body || {};
@@ -298,7 +298,7 @@ module.exports = function homeRoutes(ctx) {
     res.json(tag);
   }));
 
-  r.delete('/homes/:homeId/id-tags/:idTag', requireAdmin, wrap(async (req, res) => {
+  r.delete('/homes/:homeId/id-tags/:idTag', requirePermission('cards.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     if (!(await tags.remove(home.id, req.params.idTag))) throw httpError(404, 'card not found');
     await audit(req.user.username, 'card.removed', { idTag: req.params.idTag }, home.id);
@@ -329,24 +329,24 @@ module.exports = function homeRoutes(ctx) {
     return p;
   }
 
-  r.get('/homes/:homeId/car-profiles', requireStaff, wrap(async (req, res) => {
+  r.get('/homes/:homeId/car-profiles', requirePermission('profiles.view'), wrap(async (req, res) => {
     res.json(await profiles.listCar((await loadHome(req)).id));
   }));
 
-  r.post('/homes/:homeId/car-profiles', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes/:homeId/car-profiles', requirePermission('profiles.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const p = await profiles.insertCar(home.id, carBody(req.body || {}));
     await audit(req.user.username, 'car_profile.created', { name: p.name }, home.id);
     res.status(201).json(p);
   }));
 
-  r.put('/homes/:homeId/car-profiles/:profileId', requireAdmin, wrap(async (req, res) => {
+  r.put('/homes/:homeId/car-profiles/:profileId', requirePermission('profiles.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const p = await loadCarProfile(req, home);
     res.json(await profiles.updateCar(p.id, carBody(req.body || {})));
   }));
 
-  r.delete('/homes/:homeId/car-profiles/:profileId', requireAdmin, wrap(async (req, res) => {
+  r.delete('/homes/:homeId/car-profiles/:profileId', requirePermission('profiles.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const p = await loadCarProfile(req, home);
     await profiles.deleteCar(p.id);
@@ -354,7 +354,7 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ok: true });
   }));
 
-  r.post('/homes/:homeId/car-profiles/:profileId/apply', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes/:homeId/car-profiles/:profileId/apply', requirePermission('chargers.control'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const p = await loadCarProfile(req, home);
     const list = hub.list([home.id]);
@@ -369,22 +369,22 @@ module.exports = function homeRoutes(ctx) {
 
   // ------------------------------------------------------------- solar
 
-  r.get('/homes/:homeId/solar', requireStaff, wrap(async (req, res) => {
+  r.get('/homes/:homeId/solar', requirePermission('solar.view'), wrap(async (req, res) => {
     res.json(solar.get((await loadHome(req)).id));
   }));
 
-  r.post('/homes/:homeId/solar', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes/:homeId/solar', requirePermission('solar.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const result = await solar.update(home.id, req.body || {});
     await audit(req.user.username, 'solar.updated', req.body || {}, home.id);
     res.json(result);
   }));
 
-  r.post('/homes/:homeId/solar/manual', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes/:homeId/solar/manual', requirePermission('solar.manage'), wrap(async (req, res) => {
     res.json(await solar.setManual((await loadHome(req)).id, req.body?.kw));
   }));
 
-  r.post('/homes/:homeId/solar/clear', requireAdmin, wrap(async (req, res) => {
+  r.post('/homes/:homeId/solar/clear', requirePermission('solar.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
     await audit(req.user.username, 'solar.cleared', {}, home.id);
     res.json(await solar.clear(home.id));

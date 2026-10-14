@@ -1,13 +1,30 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useLiveEvent, useResource, useTick } from '../hooks';
-import { chargerState, Empty, ErrorBox, fmtAgo, fmtKwh, Loading, StateMark } from '../ui';
+import { chargerState, Empty, ErrorBox, fmtAgo, fmtKw, fmtKwh, Loading, StateMark } from '../ui';
 import { HomeForm } from './HomeForm';
+import { can } from '../perm';
 
 // The fleet: which homes need someone to look at them. Faults and offline chargers first.
 
 function needsAttention(h) {
   return h.chargers.some(c => c.status === 'fault' || c.connectionState !== 'connected') || h.pi?.online === false;
+}
+
+// The whole fleet at a glance, above the list
+function Summary({ homes, attention }) {
+  const chargers = homes.flatMap(h => h.chargers);
+  const online = chargers.filter(c => c.connectionState === 'connected').length;
+  const charging = chargers.filter(c => c.connectionState === 'connected' && c.status === 'active');
+  const kw = charging.reduce((sum, c) => sum + (Number(c.kw) || 0), 0);
+  return (
+    <dl className="kpis">
+      <div className="kpi"><dt>Homes</dt><dd className="kpi-value">{homes.length}</dd></div>
+      <div className="kpi"><dt>Chargers online</dt><dd className="kpi-value">{online}<span className="kpi-of"> / {chargers.length}</span></dd></div>
+      <div className="kpi kpi-grid"><dt>Charging now</dt><dd className="kpi-value">{charging.length}</dd><dd className="kpi-sub">{fmtKw(kw)} kW total</dd></div>
+      <div className={`kpi${attention ? ' kpi-alert' : ''}`}><dt>Needs attention</dt><dd className="kpi-value">{attention}</dd></div>
+    </dl>
+  );
 }
 
 function HomeRow({ home }) {
@@ -94,14 +111,16 @@ export default function Fleet({ user }) {
           {total > 6 && (
             <input className="search" type="search" placeholder="Find a home, charger or Pi" aria-label="Find a home, charger or Pi" value={filter} onChange={e => setFilter(e.target.value)} />
           )}
-          {user.role === 'admin' && <button className="btn btn-primary" onClick={() => setAdding(true)}>Add home</button>}
+          {can(user, 'homes.manage') && <button className="btn btn-primary" onClick={() => setAdding(true)}>Add home</button>}
         </div>
       </div>
+
+      {user.role !== 'driver' && <Summary homes={fleet.data.homes} attention={fleet.data.homes.filter(h => h.chargers.length && needsAttention(h)).length} />}
 
       {total === 0 && (
         user.role === 'driver'
           ? <Empty title="Your account is not linked to a home yet">Ask the operator to link your account to your home.</Empty>
-          : <Empty title="No homes yet">{user.role === 'admin' ? 'Add the first home, then add its charger or approve its Pi.' : 'An admin adds homes.'}</Empty>
+          : <Empty title="No homes yet">{can(user, 'homes.manage') ? 'Add the first home, then add its charger or approve its Pi.' : 'No home is assigned to your account yet.'}</Empty>
       )}
       {total > 0 && homes.length === 0 && <Empty title={`Nothing matches "${filter}"`} />}
 

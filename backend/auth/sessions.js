@@ -6,6 +6,7 @@
 const config = require('../config');
 const { pool } = require('../db/pool');
 const users = require('../db/users');
+const apiKeys = require('../db/apiKeys');
 const { checkPassword, randomToken, sha256, httpError } = require('./crypto');
 
 const LOCK_AFTER = 5;
@@ -40,9 +41,33 @@ async function logout(token) {
   await pool.query('DELETE FROM auth_sessions WHERE token_hash = $1', [sha256(token)]);
 }
 
-// The user behind a token, or null
+// API keys start with this, so they never collide with login tokens
+const API_KEY_PREFIX = 'cpms_';
+const lastTouched = new Map();   // key id -> ms, so last_used_at is written at most once a minute
+
+// The caller behind an API key, shaped like a user: write keys act as staff, read keys as
+// viewer, and keyHomes (when set) limits them to some homes
+async function callerForApiKey(key) {
+  const k = await apiKeys.byHash(sha256(key));
+  if (!k) return null;
+  if (Date.now() - (lastTouched.get(k.id) || 0) > 60_000) {
+    lastTouched.set(k.id, Date.now());
+    apiKeys.touch(k.id).catch(() => {});
+  }
+  return {
+    username: `api:${k.name}`,
+    role: k.scope === 'write' ? 'staff' : 'viewer',
+    homes: k.homes || [],
+    keyHomes: k.homes,
+    idTag: '',
+    apiKey: { id: k.id, name: k.name, scope: k.scope },
+  };
+}
+
+// The user (or API key) behind a token, or null
 async function userForToken(token) {
   if (!token) return null;
+  if (token.startsWith(API_KEY_PREFIX)) return callerForApiKey(token);
   const { rows } = await pool.query(
     'SELECT username FROM auth_sessions WHERE token_hash = $1 AND expires_at > now()', [sha256(token)]);
   return rows[0] ? users.get(rows[0].username) : null;
@@ -52,9 +77,11 @@ async function pruneExpired() {
   await pool.query('DELETE FROM auth_sessions WHERE expires_at < now()');
 }
 
+// Session token or API key: "Authorization: Bearer <token>", or "X-API-Key: <key>"
 function bearer(req) {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-  return m ? m[1].trim() : '';
+  if (m) return m[1].trim();
+  return String(req.headers['x-api-key'] || '').trim();
 }
 
-module.exports = { login, logout, userForToken, pruneExpired, bearer };
+module.exports = { login, logout, userForToken, pruneExpired, bearer, API_KEY_PREFIX };

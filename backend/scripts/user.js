@@ -2,7 +2,7 @@
 'use strict';
 
 // Manage accounts from the server shell (for the first admin, or a lost admin password).
-//   node scripts/user.js add <username> [--role admin|read|driver] [--password X] [--id-tag CARD] [--homes 1,2]
+//   node scripts/user.js add <username> [--role superadmin|staff|technician|viewer|driver] [--password X] [--id-tag CARD] [--homes 1,2]
 //   node scripts/user.js password <username>
 //   node scripts/user.js list
 
@@ -24,7 +24,7 @@ async function main() {
       console.log(`${u.username.padEnd(20)} ${u.role.padEnd(7)} ${u.idTag ? `card ${u.idTag}  ` : ''}${u.homes.length ? `homes ${u.homes.join(',')}` : ''}`);
     }
   } else if (cmd === 'add' && username) {
-    const role = option(args, '--role') || 'admin';
+    const role = option(args, '--role') || 'superadmin';
     const typed = option(args, '--password');
     const password = typed || newPassword();
     const homes = (option(args, '--homes') || '').split(',').filter(Boolean).map(Number);
@@ -36,7 +36,7 @@ async function main() {
     await users.setPassword(username, hashPassword(password));
     console.log(`New password for ${username}: ${password}`);
   } else {
-    console.log('Usage: node scripts/user.js add <username> [--role admin|read|driver] [--password X] [--id-tag CARD] [--homes 1,2]');
+    console.log('Usage: node scripts/user.js add <username> [--role superadmin|staff|technician|viewer|driver] [--password X] [--id-tag CARD] [--homes 1,2]');
     console.log('       node scripts/user.js password <username>');
     console.log('       node scripts/user.js list');
     process.exitCode = 1;
