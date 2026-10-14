@@ -11,10 +11,30 @@ const devices  = require('../db/devices');
 const { getSetting, audit } = require('../db/misc');
 const { requireUser, isStaff, homeScope } = require('../auth/access');
 const { parsePublicKey, safeEqual } = require('../auth/crypto');
+const { verifyPi } = require('../auth/piAuth');
+const homes    = require('../db/homes');
+const tags     = require('../db/tags');
+const users    = require('../db/users');
 const { wrap, httpError } = require('./util');
 
-module.exports = function authRoutes({ log }) {
+module.exports = function authRoutes({ log, hub }) {
   const r = express.Router();
+
+  // The Pi proxy's copy of its home's cards, so it can answer Authorize while the internet is down.
+  // Signed with the Pi's device key (auth/piAuth.js), no user login.
+  r.get('/pi/auth-list', wrap(async (req, res) => {
+    const device = await verifyPi(req.headers['x-cpms-pi'], 'auth-list');
+    const home = await homes.get(device.homeId);
+    const [list, drivers] = await Promise.all([tags.list(home.id), users.namesByTag(home.id)]);
+    res.json({
+      homeId: home.id,
+      openAuth: home.openAuth,
+      tags: list.map(t => ({ idTag: t.idTag, status: t.status, expiryDate: t.expiryDate, parentIdTag: t.parentIdTag })),
+      driverTags: [...drivers.keys()],
+      chargers: hub.list([home.id]).map(c => c.id),
+      generatedAt: new Date().toISOString(),
+    });
+  }));
 
   r.post('/login', wrap(async (req, res) => {
     const username = String(req.body?.username || '');

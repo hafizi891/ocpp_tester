@@ -21,6 +21,7 @@ const usersDb      = require('../db/users');
 const reservationsDb = require('../db/reservations');
 const profilesDb   = require('../db/profiles');
 const { checkPassword, httpError } = require('../auth/crypto');
+const { verifyPi } = require('../auth/piAuth');
 
 // A charger that never answers must not block its queue for long
 const INFLIGHT_TIMEOUT_MS = (config.commandReplyTimeoutS + 5) * 1000;
@@ -46,7 +47,7 @@ class OcppHub extends EventEmitter {
     return Object.assign(c, {
       ws: null, connectionState: 'disconnected', lastSeen: c.lastSeenDb, lastMessage: null,
       protocol: 'ocpp1.6', remoteAddress: null, ocppStatus: null, connectors: {},
-      firmwareStatus: null, diagnosticsStatus: null, outbox: [], inflight: null,
+      firmwareStatus: null, diagnosticsStatus: null, outbox: [], inflight: null, viaPi: null,
     });
   }
 
@@ -68,6 +69,7 @@ class OcppHub extends EventEmitter {
       hasPassword: c.hasPassword, protocol: c.protocol,
       connectionState: c.connectionState, lastSeen: c.lastSeen, lastBoot: c.lastBoot, lastMessage: c.lastMessage,
       firmwareStatus: c.firmwareStatus, diagnosticsStatus: c.diagnosticsStatus,
+      viaPi: c.viaPi || null,   // serial of the Pi proxy the charger connects through, if any
       endpoint: `/ocpp/${c.id}`, pendingCommands: c.outbox.length + (c.inflight ? 1 : 0),
     };
   }
@@ -97,10 +99,19 @@ class OcppHub extends EventEmitter {
   // ------------------------------------------------------------- connections
 
   // Checks the upgrade request. Returns the charger, or throws httpError(401/404).
+  // Either the charger itself (Basic Auth) or its home's Pi proxy (signed with the Pi's device key).
   async authenticate(request, pathname) {
     const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
     const charger = id && this.chargers.get(id);
     if (!charger) throw httpError(404, 'unknown charge point');
+    if (request.headers['x-cpms-pi']) {
+      const device = await verifyPi(request.headers['x-cpms-pi'], 'ocpp', id);
+      // A Pi may only stand in for chargers of its own home
+      if (device.homeId !== charger.homeId) throw httpError(401, 'this Pi belongs to another home');
+      charger.viaPi = device.serial;
+      return charger;
+    }
+    charger.viaPi = null;
     const m = /^Basic (.+)$/i.exec(request.headers.authorization || '');
     if (!m) throw httpError(401, 'Basic Auth required');
     const decoded = Buffer.from(m[1], 'base64').toString('utf8');

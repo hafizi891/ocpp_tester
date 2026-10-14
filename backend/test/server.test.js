@@ -288,3 +288,42 @@ test('a removed charger is disconnected and can no longer connect', async () => 
   // A home with chargers cannot be deleted
   assert.equal((await srv.api('DELETE', `/api/homes/${homeB.id}`, undefined, admin)).status, 409);
 });
+
+test('a Pi proxy can connect for its own home\'s chargers only, signed with its device key', async () => {
+  const WebSocket = require('ws');
+  // A Pi with its own key, registered and approved into home A
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
+  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
+  const regToken = /BLE_WIFI_REGISTER_TOKEN="([^"]+)"/.exec(env)[1];
+  await fetch(`${srv.base}/api/devices/register`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regToken}` },
+    body: JSON.stringify({ serial: 'PROXYPI1', public_key: raw, name: 'CP-PX' }) });
+  await srv.api('POST', '/api/devices/PROXYPI1/approve', { homeId: homeA.id }, admin);
+  await srv.api('POST', '/api/chargers', { id: 'A9', homeId: homeA.id }, admin);
+
+  const header = (purpose, subject, { ts = Math.floor(Date.now() / 1000), key = privateKey } = {}) =>
+    `v1 PROXYPI1 ${ts} ${crypto.sign('sha256', Buffer.from(`cpms-pi-v1|${purpose}|PROXYPI1|${ts}|${subject}`), key).toString('base64')}`;
+  const tryConnect = (id, value) => new Promise(resolve => {
+    const ws = new WebSocket(`${srv.ocppUrl}/${id}`, ['ocpp1.6'], { headers: { 'X-CPMS-Pi': value } });
+    ws.on('open', () => { ws.close(); resolve(200); });
+    ws.on('unexpected-response', (req, res) => resolve(res.statusCode));
+    ws.on('error', () => resolve(0));
+  });
+
+  assert.equal(await tryConnect('A9', header('ocpp', 'A9')), 200);
+  await until(async () => (await srv.api('GET', '/api/chargers/A9', undefined, admin)).data.connectionState === 'disconnected');
+  // Another home's charger, a signature for another charger, an old signature, someone else's key
+  assert.equal(await tryConnect('B1', header('ocpp', 'B1')), 401);
+  assert.equal(await tryConnect('A9', header('ocpp', 'A1')), 401);
+  assert.equal(await tryConnect('A9', header('ocpp', 'A9', { ts: Math.floor(Date.now() / 1000) - 3600 })), 401);
+  const stranger = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+  assert.equal(await tryConnect('A9', header('ocpp', 'A9', { key: stranger })), 401);
+
+  // The card list for offline use: only this Pi's home
+  const list = await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('auth-list', '') } }).then(r => r.json());
+  assert.equal(list.homeId, homeA.id);
+  assert.ok(list.driverTags.includes('TAG-A') && !list.driverTags.includes('TAG-B'));
+  assert.ok(list.chargers.includes('A9') && !list.chargers.includes('B1'));
+  assert.equal((await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('ocpp', '') } })).status, 401);
+});
