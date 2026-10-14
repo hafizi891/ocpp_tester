@@ -1,4 +1,4 @@
-# CPMS: charge point management for home EV chargers
+# SolGrid: solar-aware charge point management for home EV chargers
 
 One server for every home's chargers. Chargers (or each home's Pi) connect over OCPP 1.6J;
 the team and the owners see and control them from the dashboard and the phone apps.
@@ -6,7 +6,7 @@ the team and the owners see and control them from the dashboard and the phone ap
 | Part | What it is |
 |---|---|
 | `backend/` | Node 22: OCPP central system, REST API, live updates, serves the dashboard |
-| `frontend/` | React dashboard (Emit Charge design) |
+| `frontend/` | React dashboard (SolGrid design) |
 | `deploy/` | Docker Compose for the server: Caddy (HTTPS), CPMS, PostgreSQL, Mosquitto, backups |
 
 ## Who sees what

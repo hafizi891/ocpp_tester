@@ -48,6 +48,44 @@ export function StateMark({ state }) {
   return <span className={`state state-${state.key}`}><span className="state-dot" aria-hidden="true" />{state.label}</span>;
 }
 
+// ------------------------------------------------------------- brand
+
+// The sun rising over the grid; same drawing as public/icon.svg
+export function LogoMark({ size = 28 }) {
+  return (
+    <svg className="logo-mark" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <rect width="100" height="100" rx="24" fill="var(--brand-red)" />
+      <path d="M24 60 A26 26 0 0 1 76 60 Z" fill="#fff" />
+      <g stroke="#fff" strokeWidth="7" strokeLinecap="round">
+        <path d="M18 70 H82" />
+        <path d="M32 82 H68" />
+      </g>
+    </svg>
+  );
+}
+
+export function Wordmark() {
+  return <span className="wordmark"><span className="wordmark-sol">Sol</span>Grid</span>;
+}
+
+// Line icons on a 24px grid, drawn in the text colour
+const ICONS = {
+  fleet: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  pi: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+  users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.7',
+  activity: 'M3 12h4l3-8 4 16 3-8h4',
+  setup: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4',
+};
+
+export function Icon({ name, size = 18 }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
 // ------------------------------------------------------------- feedback
 
 const ToastContext = createContext(() => {});

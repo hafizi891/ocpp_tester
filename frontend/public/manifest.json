@@ -1,10 +1,10 @@
 {
-  "name": "Charger CPMS",
-  "short_name": "CPMS",
-  "description": "Monitor and control the EV chargers in every home",
+  "name": "SolGrid",
+  "short_name": "SolGrid",
+  "description": "Solar-aware EV charging for every home",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#182a5e",
+  "theme_color": "#182a5e",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

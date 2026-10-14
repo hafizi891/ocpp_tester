@@ -8,12 +8,23 @@ const num = (name, fallback) => {
   return Number.isFinite(v) && process.env[name] !== '' ? v : fallback;
 };
 
+// DATABASE_URL wins; otherwise build it from DB_* parts, encoding the user and password
+// so special characters (@ : / # %) need no manual escaping.
+const databaseUrl = () => {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  const e = (name, fallback) => process.env[name] || fallback;
+  const user = encodeURIComponent(e('DB_USER', 'cpms'));
+  const pass = encodeURIComponent(e('DB_PASSWORD', 'cpms'));
+  const ssl  = process.env.DB_SSL === 'true' ? '?sslmode=require' : '';
+  return `postgres://${user}:${pass}@${e('DB_HOST', 'localhost')}:${e('DB_PORT', '5432')}/${encodeURIComponent(e('DB_NAME', 'cpms'))}${ssl}`;
+};
+
 module.exports = {
   port:                 num('PORT', 3001),
   host:                 process.env.HOST || '0.0.0.0',
   // Public address of this server, e.g. https://cpms.example.com. Pis and phones use it.
   publicUrl:            (process.env.PUBLIC_URL || 'http://localhost:3001').replace(/\/+$/, ''),
-  databaseUrl:          process.env.DATABASE_URL || 'postgres://cpms:cpms@localhost:5432/cpms',
+  databaseUrl:          databaseUrl(),
   dbPoolMax:            num('DB_POOL_MAX', 10),
   // Secrets that are files, not database rows (signing key)
   dataDir:              process.env.CPMS_DATA_DIR || path.join(__dirname, 'data'),
