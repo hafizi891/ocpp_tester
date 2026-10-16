@@ -30,7 +30,7 @@ module.exports = {
   dataDir:              process.env.CPMS_DATA_DIR || path.join(__dirname, 'data'),
   // Built dashboard; served when present
   frontendDir:          process.env.FRONTEND_DIR || path.join(__dirname, '..', 'frontend', 'dist'),
-  // Set when Caddy or another proxy is in front, so client IPs are read from X-Forwarded-For
+  // Set when nginx or another proxy is in front, so client IPs are read from X-Forwarded-For
   trustProxy:           process.env.TRUST_PROXY === 'true',
 
   sessionHours:         num('SESSION_HOURS', 12),

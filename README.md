@@ -7,7 +7,7 @@ the team and the owners see and control them from the dashboard and the phone ap
 |---|---|
 | `backend/` | Node 22: OCPP central system, REST API, live updates, serves the dashboard |
 | `frontend/` | React dashboard (SolGrid design) |
-| `deploy/` | Docker Compose for the server: Caddy (HTTPS), CPMS, PostgreSQL, Mosquitto, backups |
+| `deploy/` | Docker Compose for the server (CPMS, PostgreSQL, Mosquitto, backups) and the nginx site for HTTPS |
 
 ## Who sees what
 
@@ -21,10 +21,38 @@ Every charger, card, session, car profile and solar setting belongs to a home.
 
 ## Run the server (production)
 
+nginx on the server handles HTTPS and forwards to the containers, which listen on 127.0.0.1 only.
+The same nginx can serve other sites, such as Headscale.
+
 1. Point the domain's DNS at the server. Open ports 80 and 443 only.
 2. `cd deploy && cp .env.example .env`, then fill in `.env` (long random passwords).
-3. `docker compose up -d --build`
-4. Sign in at `https://<domain>` with `BOOTSTRAP_ADMIN`, then change that password (Users, New password).
+3. `docker compose up -d --build`. On a small server (about 1 GB of RAM) the build can run out of memory.
+   Build on a PC instead and copy the image over:
+   ```sh
+   # on the PC, in the repo folder
+   docker build -t solgrid-cpms:latest .
+   docker save solgrid-cpms:latest | gzip > solgrid-cpms.tar.gz
+   # on the server, after copying the file there
+   gunzip -c solgrid-cpms.tar.gz | docker load
+   docker compose up -d --no-build
+   ```
+4. Install nginx and certbot: `sudo apt install nginx certbot python3-certbot-nginx`
+5. Get the certificate. A temporary port-80 site lets certbot prove the domain:
+   ```sh
+   echo 'server { listen 80; server_name <domain>; location / { return 404; } }' | sudo tee /etc/nginx/sites-enabled/cpms
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot certonly --nginx -d <domain> --deploy-hook "systemctl reload nginx"
+   ```
+6. Install the real site (it replaces the temporary one):
+   ```sh
+   sudo rm /etc/nginx/sites-enabled/cpms
+   sudo cp nginx/cpms.conf /etc/nginx/sites-available/cpms
+   sudo sed -i 's/cpms.example.com/<domain>/g' /etc/nginx/sites-available/cpms
+   sudo ln -s /etc/nginx/sites-available/cpms /etc/nginx/sites-enabled/cpms
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+   certbot renews the certificate on its own, and the deploy hook reloads nginx after each renewal.
+7. Sign in at `https://<domain>` with `BOOTSTRAP_ADMIN`, then change that password (Users, New password).
 
 | Address | Used by |
 |---|---|

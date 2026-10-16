@@ -1,35 +1,23 @@
-# CPMS on one server. Only Caddy is reachable from outside (ports 80 and 443):
+# CPMS on one server, behind the host's nginx (ports 80 and 443, see nginx/cpms.conf):
 #   https://DOMAIN/          dashboard and API
 #   wss://DOMAIN/ocpp/<id>   chargers (or the Pi proxy)
 #   wss://DOMAIN/mqtt        Pis' remote link (MQTT over WebSocket)
+# The containers listen on 127.0.0.1 only, so nothing but nginx can reach them.
 # Start: cp .env.example .env, fill it in, then docker compose up -d --build
 
 name: cpms
 
 services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
-      CADDY_TLS: ${CADDY_TLS:-internal}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      cpms:
-        condition: service_healthy
-
   cpms:
+    # Built here, or on another PC and loaded (docker load), then started with --no-build
+    image: solgrid-cpms:latest
     build:
       context: ..
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CPMS_LOCAL_PORT:-3001}:3001"
     environment:
-      PUBLIC_URL: https://${DOMAIN}
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       TRUST_PROXY: "true"
       DATABASE_URL: postgres://cpms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/cpms
       BOOTSTRAP_ADMIN: ${BOOTSTRAP_ADMIN:-}
@@ -78,6 +66,8 @@ services:
       MQTT_CPMS_PASSWORD: ${MQTT_CPMS_PASSWORD}
       MQTT_PI_PASSWORD: ${MQTT_PI_PASSWORD}
     entrypoint: ["/bin/sh", "/mosquitto/config/start.sh"]
+    ports:
+      - "127.0.0.1:${MQTT_WS_LOCAL_PORT:-9001}:9001"
     volumes:
       - ./mosquitto:/mosquitto/config:ro
       - mqtt_data:/mosquitto/data
@@ -99,8 +89,6 @@ services:
         condition: service_healthy
 
 volumes:
-  caddy_data:
-  caddy_config:
   cpms_data:
   pg_data:
   mqtt_data:
