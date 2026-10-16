@@ -29,12 +29,17 @@ async function login(username, password, ip) {
     throw httpError(401, 'wrong username or password');
   }
   failures.delete(key);
+  delete user.passwordHash;
+  return { ...(await start(username)), user };
+}
+
+// A new login token for someone already proven (password, or a sign-up email code)
+async function start(username) {
   const token = randomToken();
   const expires = new Date(Date.now() + config.sessionHours * 3600e3);
   await pool.query('INSERT INTO auth_sessions (token_hash, username, expires_at) VALUES ($1, $2, $3)',
     [sha256(token), username, expires]);
-  delete user.passwordHash;
-  return { token, expires, user };
+  return { token, expires };
 }
 
 async function logout(token) {
@@ -84,4 +89,4 @@ function bearer(req) {
   return String(req.headers['x-api-key'] || '').trim();
 }
 
-module.exports = { login, logout, userForToken, pruneExpired, bearer, API_KEY_PREFIX };
+module.exports = { login, start, logout, userForToken, pruneExpired, bearer, API_KEY_PREFIX };

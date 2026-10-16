@@ -218,6 +218,12 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .secret-label { grid-column: 1 / -1; font-size: 13px; color: var(--text-2); }
 .secret-value { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 
+/* Home join code band, between the home's title and its tabs */
+.join-code { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.join-code-text { flex: 1 1 280px; min-width: 0; }
+.join-code-text .section-title { margin: 0 0 4px; }
+.join-code-value { font-family: ui-monospace, Consolas, monospace; font-size: 18px; letter-spacing: .08em; padding: 4px 10px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); }
+
 /* ---------------------------------------------------------------- sign in */
 /* One card, centred on a faint grid that fades out towards the edges */
 .signin {

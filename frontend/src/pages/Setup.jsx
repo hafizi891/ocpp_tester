@@ -3,8 +3,9 @@ import { api } from '../api';
 import { useResource } from '../hooks';
 import { Confirm, ErrorBox, Field, Loading, useAction, useToast } from '../ui';
 
-export default function Setup() {
+export default function Setup({ user }) {
   const setup = useResource(() => api('/setup'), []);
+  const [testTo, setTestTo] = useState(null);
   const [hours, setHours] = useState(null);
   const [rotating, setRotating] = useState(false);
   const [run, busy] = useAction();
@@ -22,7 +23,17 @@ export default function Setup() {
         <div><dt>Server address</dt><dd className="mono">{s.publicUrl}</dd></div>
         <div><dt>Chargers connect to</dt><dd className="mono">{s.ocppUrl}/&lt;charge point ID&gt;</dd></div>
         <div><dt>Remote link to Pis</dt><dd>{s.mqtt.state === 'off' ? 'Not set up (MQTT_URL)' : `${s.mqtt.url} (${s.mqtt.state})`}</dd></div>
+        <div><dt>Email</dt><dd>{s.mail?.configured ? <><span className="mono">{s.mail.host}:{s.mail.port}</span> from <span className="mono">{s.mail.from || '(no SMTP_FROM)'}</span></> : 'Not set up (SMTP_HOST)'}</dd></div>
       </dl>
+
+      {s.mail?.configured && (
+        <form className="inline-form" onSubmit={e => { e.preventDefault(); const to = (testTo ?? user?.email ?? '').trim(); run(() => api('/setup/test-email', { method: 'POST', body: { to } }), r => `Test email sent to ${r.to}`); }}>
+          <Field label="Send a test email to" hint="Checks the SMTP settings before account emails rely on them">
+            {id => <input id={id} type="email" required value={testTo ?? user?.email ?? ''} onChange={e => setTestTo(e.target.value)} />}
+          </Field>
+          <button className="btn" disabled={busy}>Send test</button>
+        </form>
+      )}
 
       <form className="inline-form" onSubmit={e => { e.preventDefault(); run(() => api('/setup', { method: 'PATCH', body: { passHours: Number(hours) } }), 'Saved').then(r => r && setup.reload()); }}>
         <Field label="App passes last (hours)" hint="How long a phone can open Pis over Bluetooth without signing in again">

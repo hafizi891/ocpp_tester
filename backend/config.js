@@ -52,4 +52,17 @@ module.exports = {
   mqttPublicUrl:        process.env.MQTT_PUBLIC_URL || process.env.MQTT_URL || '',
   mqttPiUsername:       process.env.MQTT_PI_USERNAME || '',
   mqttPiPassword:       process.env.MQTT_PI_PASSWORD || '',
+
+  // Outgoing email (account details). Empty host = off.
+  smtp: {
+    host:       process.env.SMTP_HOST || '',
+    port:       num('SMTP_PORT', 587),
+    // TLS from the first byte: on for port 465 unless SMTP_SECURE says otherwise
+    secure:     process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : num('SMTP_PORT', 587) === 465,
+    // Refuse to send over a plain connection when the server does not offer STARTTLS
+    requireTls: process.env.SMTP_REQUIRE_TLS !== 'false',
+    user:       process.env.SMTP_USER || '',
+    password:   process.env.SMTP_PASSWORD || '',
+    from:       process.env.SMTP_FROM || process.env.SMTP_USER || '',
+  },
 };

@@ -21,6 +21,7 @@ const { migrate } = require('./db/migrate');
 const misc     = require('./db/misc');
 const users    = require('./db/users');
 const ocppDb   = require('./db/ocpp');
+const emailCodes = require('./db/emailCodes');
 const signing  = require('./auth/signing');
 const sessions = require('./auth/sessions');
 const { hashPassword, newPassword } = require('./auth/crypto');
@@ -106,6 +107,7 @@ async function main() {
   }));
   app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   app.use('/api', require('./api/auth')(ctx));
+  app.use('/api', require('./api/account')(ctx));
   app.use('/api', requireUser);
   app.use('/api', require('./api/sites')(ctx));
   app.use('/api', require('./api/homes')(ctx));
@@ -168,6 +170,7 @@ async function main() {
     setInterval(() => {
       ocppDb.prune(config.messageRetentionDays).catch(err => log(`prune: ${err.message}`));
       sessions.pruneExpired().catch(() => {});
+      emailCodes.pruneExpired().catch(() => {});
       misc.pruneAudit().catch(() => {});
     }, 3600_000),
   ];

@@ -9,6 +9,7 @@ import Energy from './home/Energy';
 import Cards from './home/Cards';
 import CarProfiles from './home/CarProfiles';
 import Solar from './home/Solar';
+import JoinCode from './home/JoinCode';
 import Activity from './Activity';
 import { can } from '../perm';
 
@@ -48,6 +49,7 @@ export default function Home({ id, tab, user }) {
         </div>
         {admin && <button className="btn" onClick={() => setEditing(true)}>Edit home</button>}
       </div>
+      {can(user, 'homes.join_code') && <JoinCode home={h} user={user} />}
       <Tabs tabs={tabs} current={current} base={`#/homes/${h.id}`} />
       {current === 'chargers' && <Chargers home={h} user={user} />}
       {current === 'sessions' && <Sessions home={h} user={user} />}

@@ -7,6 +7,7 @@
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { Client } = require('pg');
@@ -92,4 +93,35 @@ async function until(fn, { timeout = 5000, every = 50 } = {}) {
   throw new Error(`condition not met within ${timeout} ms (last: ${JSON.stringify(last)})`);
 }
 
-module.exports = { startServer, sleep, until };
+// Just enough SMTP for nodemailer: no TLS, no auth
+function smtpSink() {
+  const messages = [];
+  const server = net.createServer(socket => {
+    let mail = null, data = null, buffer = '';
+    socket.write('220 sink ready\r\n');
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      let i;
+      while ((i = buffer.indexOf('\r\n')) >= 0) {
+        const line = buffer.slice(0, i);
+        buffer = buffer.slice(i + 2);
+        if (data !== null) {
+          if (line === '.') { messages.push({ ...mail, data: data.join('\n') }); data = null; mail = null; socket.write('250 queued\r\n'); }
+          else data.push(line.startsWith('..') ? line.slice(1) : line);
+          continue;
+        }
+        const cmd = line.slice(0, 4).toUpperCase();
+        if (cmd === 'EHLO' || cmd === 'HELO') socket.write('250-sink\r\n250 8BITMIME\r\n');
+        else if (cmd === 'MAIL') { mail = { from: line, to: [] }; socket.write('250 ok\r\n'); }
+        else if (cmd === 'RCPT') { mail.to.push(line.replace(/^RCPT TO:\s*/i, '').replace(/[<>]/g, '')); socket.write('250 ok\r\n'); }
+        else if (cmd === 'DATA') { data = []; socket.write('354 go on\r\n'); }
+        else if (cmd === 'QUIT') { socket.end('221 bye\r\n'); }
+        else socket.write('250 ok\r\n');
+      }
+    });
+    socket.on('error', () => {});
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, messages })));
+}
+
+module.exports = { startServer, sleep, until, smtpSink };

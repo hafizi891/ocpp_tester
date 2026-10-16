@@ -101,7 +101,7 @@ function Router({ user }) {
   if (section === 'chargers' && id) return <Charger id={decodeURIComponent(id)} user={user} />;
   if (section === 'pis' && can(user, 'pis.view')) return <Pis user={user} />;
   if (section === 'users' && managesUsers(user)) return <Users user={user} />;
-  if (section === 'setup' && can(user, 'setup.manage')) return <Setup />;
+  if (section === 'setup' && can(user, 'setup.manage')) return <Setup user={user} />;
   if (section === 'activity' && can(user, 'audit.view')) return <Activity />;
   return <Fleet user={user} />;
 }

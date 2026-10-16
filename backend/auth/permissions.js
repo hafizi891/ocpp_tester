@@ -27,7 +27,7 @@ const PERMISSIONS = {
   superadmin: ['*'],
   staff: [
     ...VIEW,
-    'homes.manage', 'chargers.manage', 'chargers.control',
+    'homes.manage', 'homes.join_code', 'chargers.manage', 'chargers.control',
     'cards.manage', 'profiles.manage', 'solar.manage',
     'pis.approve', 'pis.labels',
     'users.manage_homeowners', 'users.manage_technicians',
@@ -36,6 +36,7 @@ const PERMISSIONS = {
   technician: [
     ...VIEW,
     'chargers.control', 'chargers.maintain', 'sessions.fix', 'pis.maintain',
+    'homes.join_code',   // hands the code to the homeowner at installation
     'charge.own',
   ],
   viewer: [...VIEW],

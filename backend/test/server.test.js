@@ -403,3 +403,10 @@ test('people add their own card in the app; a card belongs to one account only',
   // A homeowner can now be created without a card
   assert.equal((await srv.api('POST', '/api/users', { username: 'nocard', role: 'driver', homes: [homeA.id], password: 'nocard-password' }, admin)).status, 201);
 });
+
+test('without email set up, sign-up and forgotten passwords say so instead of failing quietly', async () => {
+  const signup = await srv.api('POST', '/api/signup', { username: 'newbie', email: 'n@example.com', password: 'newbie-password', joinCode: 'ABCD-EFGH' });
+  assert.equal(signup.status, 503);
+  assert.match(signup.data.error, /cannot send email/);
+  assert.equal((await srv.api('POST', '/api/password/forgot', { login: 'newbie' })).status, 503);
+});

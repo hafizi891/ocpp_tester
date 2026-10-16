@@ -14,6 +14,7 @@ const { requirePermission, requirePerson, homeScope, canSeeHome, assertHome } = 
 const { ROLES, ROLE_LABELS, can, canManageRole, piRole } = require('../auth/permissions');
 const { wrap, intParam, httpError } = require('./util');
 const { labelsHtml } = require('./labels');
+const mail = require('../mail');
 
 const USERNAME = /^[A-Za-z0-9._-]{2,32}$/;
 
@@ -36,6 +37,22 @@ module.exports = function adminRoutes(ctx) {
     if (!canManageRole(user, role)) throw httpError(403, `your account cannot manage ${ROLE_LABELS[role]} accounts`);
   }
 
+  // Optional; empty clears it
+  function emailParam(value) {
+    if (value === undefined) return undefined;
+    const email = String(value || '').trim();
+    if (email && !mail.isEmail(email)) throw httpError(400, 'email: not a valid address');
+    return email;
+  }
+
+  // Emails sign-in details when the account has an address; reports the outcome, never throws
+  async function sendDetails(by, user, message) {
+    if (!user.email || !mail.enabled()) return { emailed: false, emailError: user.email ? 'email is not set up on this server' : null };
+    const r = await mail.send({ to: user.email, ...message });
+    await audit(by, r.sent ? 'user.emailed' : 'user.email_failed', { username: user.username, subject: message.subject, ...(r.error ? { error: r.error } : {}) });
+    return { emailed: r.sent, emailError: r.error || null };
+  }
+
   // Anyone who may manage some kind of account; each change is checked per role below
   const managesUsers = (req, res, next) => (
     ROLES.some(role => canManageRole(req.user, role)) ? next() : res.status(403).json({ error: 'your account is not allowed to do this' }));
@@ -56,11 +73,14 @@ module.exports = function adminRoutes(ctx) {
     if (role === 'driver' && !homeIds.length) throw httpError(400, 'link the homeowner to at least one home');
     const typed = String(b.password || '');
     if (typed && typed.length < 10) throw httpError(400, 'password: at least 10 characters');
+    const email = emailParam(b.email) || '';
     const password = typed || newPassword();
     // The card is added by the person in the EV Charging app, not here
-    await users.create({ username, role, passwordHash: hashPassword(password), homes: homeIds });
-    await audit(req.user.username, 'user.created', { username, role, homes: homeIds });
-    res.status(201).json({ user: await users.get(username), password: typed ? null : password });
+    await users.create({ username, role, passwordHash: hashPassword(password), email, homes: homeIds });
+    await audit(req.user.username, 'user.created', { username, role, homes: homeIds, email: email || null });
+    const user = await users.get(username);
+    const sent = await sendDetails(req.user.username, user, mail.accountCreated({ username, password, role, roleLabel: user.roleLabel }));
+    res.status(201).json({ user, password: typed ? null : password, ...sent });
   }));
 
   r.patch('/users/:username', requirePerson, managesUsers, wrap(async (req, res) => {
@@ -73,8 +93,9 @@ module.exports = function adminRoutes(ctx) {
     if (target.username === req.user.username && role !== target.role) throw httpError(400, 'you cannot change your own role');
     const homeIds = await homeList(b.homes);
     if (role === 'driver' && !(homeIds ?? target.homes).length) throw httpError(400, 'link the homeowner to at least one home');
-    await users.update(target.username, { role, idTag: target.idTag, homes: homeIds });
-    await audit(req.user.username, 'user.updated', { username: target.username, role, homes: homeIds });
+    const email = emailParam(b.email);
+    await users.update(target.username, { role, idTag: target.idTag, email: email ?? target.email, homes: homeIds });
+    await audit(req.user.username, 'user.updated', { username: target.username, role, homes: homeIds, ...(email !== undefined ? { email: email || null } : {}) });
     res.json({ user: await users.get(target.username) });
   }));
 
@@ -85,7 +106,8 @@ module.exports = function adminRoutes(ctx) {
     const password = newPassword();
     await users.setPassword(target.username, hashPassword(password));
     await audit(req.user.username, 'user.password_reset', { username: target.username });
-    res.json({ password });
+    const sent = await sendDetails(req.user.username, target, mail.passwordReset({ username: target.username, password, role: target.role }));
+    res.json({ password, ...sent });
   }));
 
   r.delete('/users/:username', requirePerson, managesUsers, wrap(async (req, res) => {
@@ -190,6 +212,7 @@ module.exports = function adminRoutes(ctx) {
       ocppUrl: ctx.ocppUrl,
       passHours: await getSetting('pass_hours', 48),
       mqtt: { url: ctx.mqttPublicUrl || '', state: ctx.remote ? ctx.remote.state() : 'off' },
+      mail: mail.status(),
       backendEnv: await backendEnv(),
     });
   }));
@@ -202,6 +225,16 @@ module.exports = function adminRoutes(ctx) {
     }
     await audit(req.user.username, 'setup.changed', req.body || {});
     res.json({ passHours: await getSetting('pass_hours', 48) });
+  }));
+
+  // Proves the SMTP settings work; goes to the address given or the signed-in person's own
+  r.post('/setup/test-email', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
+    const to = String(req.body?.to || req.user.email || '').trim();
+    if (!to) throw httpError(400, 'enter an address to send the test to');
+    const r = await mail.send({ to, ...mail.testMessage(req.user.username) });
+    await audit(req.user.username, r.sent ? 'setup.test_email_sent' : 'setup.test_email_failed', { to, ...(r.error ? { error: r.error } : {}) });
+    if (!r.sent) throw httpError(502, `email not sent: ${r.error}`);
+    res.json({ sent: true, to });
   }));
 
   r.post('/setup/rotate-register-token', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {

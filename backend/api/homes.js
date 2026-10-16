@@ -88,6 +88,21 @@ module.exports = function homeRoutes(ctx) {
     res.json(updated);
   }));
 
+  // The code homeowners sign up with in the EV Charging app (null = sign-up is off)
+  r.get('/homes/:homeId/join-code', requirePermission('homes.join_code'), wrap(async (req, res) => {
+    const home = await loadHome(req);
+    res.json({ joinCode: await homes.joinCode(home.id) });
+  }));
+
+  // A new code (the old one stops working; accounts already made stay), or { off: true }
+  r.post('/homes/:homeId/join-code', requirePermission('homes.manage'), requirePerson, wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const off = req.body?.off === true;
+    const joinCode = await homes.setJoinCode(home.id, { off });
+    await audit(req.user.username, off ? 'home.join_code_off' : 'home.join_code_new', {}, home.id);
+    res.json({ joinCode });
+  }));
+
   r.delete('/homes/:homeId', requirePermission('homes.delete'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const result = await homes.remove(home.id);
