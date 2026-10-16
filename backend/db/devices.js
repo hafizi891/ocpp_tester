@@ -52,6 +52,14 @@ async function approve(serials, homeId = undefined) {
   return rows.map(r => r.serial);
 }
 
+// A technician's claim: only a Pi that is still pending and in no home. db: a transaction client.
+async function claim(serial, homeId, db = pool) {
+  const { rowCount } = await db.query(
+    `UPDATE devices SET status = 'approved', home_id = $2
+      WHERE serial = $1 AND status = 'pending' AND home_id IS NULL`, [serial, homeId]);
+  return rowCount > 0;
+}
+
 async function setHome(serial, homeId) {
   const { rowCount } = await pool.query('UPDATE devices SET home_id = $2 WHERE serial = $1', [serial, homeId]);
   return rowCount > 0;
@@ -67,4 +75,4 @@ async function counts() {
   return { pending: rows.find(r => r.status === 'pending')?.n || 0, approved: rows.find(r => r.status === 'approved')?.n || 0 };
 }
 
-module.exports = { list, get, upsert, approve, setHome, remove, counts };
+module.exports = { list, get, upsert, approve, claim, setHome, remove, counts };

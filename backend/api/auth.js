@@ -10,7 +10,7 @@ const signing  = require('../auth/signing');
 const devices  = require('../db/devices');
 const { getSetting, audit } = require('../db/misc');
 const { requireUser, seesAllHomes, homeScope, requirePerson } = require('../auth/access');
-const { piRole } = require('../auth/permissions');
+const { piRole, can } = require('../auth/permissions');
 const { parsePublicKey, safeEqual } = require('../auth/crypto');
 const { verifyPi } = require('../auth/piAuth');
 const homes    = require('../db/homes');
@@ -77,6 +77,9 @@ module.exports = function authRoutes({ log, hub }) {
     const appKey = parsePublicKey(req.body?.app_key);
     const passHours = await getSetting('pass_hours', 48);
     const reachable = await devices.list({ homeIds: homeScope(user), status: 'approved' });
+    // Who sets up new Pis at the house also reaches the ones not set up yet (pending, no home)
+    const claimable = can(user, 'pis.claim') ? (await devices.list({ status: 'pending' })).filter(d => !d.homeId) : [];
+    const listed = [...reachable.map(d => ({ d, status: 'approved' })), ...claimable.map(d => ({ d, status: 'pending' }))];
     const now = Math.floor(Date.now() / 1000);
     const pass = {
       v: 2,
@@ -88,18 +91,22 @@ module.exports = function authRoutes({ log, hub }) {
       jti: crypto.randomBytes(8).toString('hex'),
       // Staff may open every Pi; anyone else only the Pis of their homes
       // Everyone but all-homes staff is limited to the Pis of their homes
-      ...(seesAllHomes(user) ? {} : { chargers: reachable.map(d => d.serial) }),
+      ...(seesAllHomes(user) ? {} : { chargers: listed.map(x => x.d.serial) }),
       ...(user.idTag ? { id_tag: user.idTag } : {}),
     };
     const bytes = Buffer.from(JSON.stringify(pass));
-    log(`pass ${user.username} (${user.role}) until ${new Date(pass.exp * 1000).toISOString()}, ${reachable.length} Pis`);
+    log(`pass ${user.username} (${user.role}) until ${new Date(pass.exp * 1000).toISOString()}, ${reachable.length} Pis` +
+      (claimable.length ? `, ${claimable.length} new` : ''));
     res.json({
       pass: bytes.toString('base64'),
       signature: signing.sign(bytes).toString('base64'),
       expires_at: new Date(pass.exp * 1000).toISOString(),
       installer: user.username,
       role: piRole(user.role),
-      devices: reachable.map(d => ({ serial: d.serial, name: d.name, public_key: d.publicKey, model: d.model, hostname: d.hostname })),
+      devices: listed.map(({ d, status }) => ({
+        serial: d.serial, name: d.name, public_key: d.publicKey, model: d.model, hostname: d.hostname,
+        status, fingerprint: d.fingerprint,
+      })),
     });
   }));
 

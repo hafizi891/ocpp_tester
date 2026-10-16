@@ -29,7 +29,7 @@ const PERMISSIONS = {
     ...VIEW,
     'homes.manage', 'homes.join_code', 'chargers.manage', 'chargers.control',
     'cards.manage', 'profiles.manage', 'solar.manage',
-    'pis.approve', 'pis.labels',
+    'pis.approve', 'pis.claim', 'pis.labels',
     'users.manage_homeowners', 'users.manage_technicians',
     'charge.own',
   ],
@@ -37,6 +37,7 @@ const PERMISSIONS = {
     ...VIEW,
     'chargers.control', 'chargers.maintain', 'sessions.fix', 'pis.maintain',
     'homes.join_code',   // hands the code to the homeowner at installation
+    'pis.claim',         // sets up a new Pi at the house: makes its home (by Lee number) and approves it
     'charge.own',
   ],
   viewer: [...VIEW],

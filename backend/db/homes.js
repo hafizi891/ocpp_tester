@@ -7,6 +7,7 @@ function rowToHome(r) {
   return {
     id:           r.id,
     code:         r.code,
+    leeNumber:    r.lee_number || '',
     name:         r.name,
     address:      r.address,
     timezone:     r.timezone,
@@ -31,6 +32,23 @@ async function get(id) {
 
 async function getByCode(code) {
   const { rows } = await pool.query('SELECT * FROM homes WHERE code = $1', [code]);
+  return rows[0] ? rowToHome(rows[0]) : null;
+}
+
+// Lee number as stored: upper case, single spaces; letters and digits with . _ / - or spaces
+// inside, up to 32. undefined stays undefined (leave it alone), '' clears it, null = not valid.
+const LEE_NUMBER = /^[A-Z0-9](?:[A-Z0-9 ._/-]{0,30}[A-Z0-9])?$/;
+function normalLeeNumber(typed) {
+  if (typed === undefined) return undefined;
+  const s = String(typed ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (s === '') return '';
+  return LEE_NUMBER.test(s) ? s : null;
+}
+
+async function getByLeeNumber(typed) {
+  const lee = normalLeeNumber(typed);
+  if (!lee) return null;
+  const { rows } = await pool.query('SELECT * FROM homes WHERE lee_number = $1', [lee]);
   return rows[0] ? rowToHome(rows[0]) : null;
 }
 
@@ -64,21 +82,25 @@ async function setJoinCode(id, { off = false } = {}) {
   return showJoinCode(rows[0]?.join_code);
 }
 
-async function create({ name, address = '', timezone, tariffPerKwh = 0, openAuth = true }) {
-  const { rows } = await pool.query(
-    `INSERT INTO homes (code, name, address, timezone, tariff_per_kwh, open_auth, join_code)
-     VALUES ($1, $2, $3, COALESCE($4, 'Asia/Kuala_Lumpur'), $5, $6, $7) RETURNING *`,
-    [newCode(), name, address, timezone || null, tariffPerKwh, openAuth, newJoinCode()]);
+// db: a transaction client, to create the home as part of a larger change
+async function create({ name, address = '', timezone, tariffPerKwh = 0, openAuth = true, leeNumber = '' }, db = pool) {
+  const { rows } = await db.query(
+    `INSERT INTO homes (code, name, address, timezone, tariff_per_kwh, open_auth, join_code, lee_number)
+     VALUES ($1, $2, $3, COALESCE($4, 'Asia/Kuala_Lumpur'), $5, $6, $7, $8) RETURNING *`,
+    [newCode(), name, address, timezone || null, tariffPerKwh, openAuth, newJoinCode(), leeNumber || null]);
   return rowToHome(rows[0]);
 }
 
-async function update(id, { name, address, timezone, tariffPerKwh, openAuth }) {
+// leeNumber: undefined leaves it, '' clears it
+async function update(id, { name, address, timezone, tariffPerKwh, openAuth, leeNumber }) {
   const { rows } = await pool.query(
     `UPDATE homes SET name = COALESCE($2, name), address = COALESCE($3, address),
        timezone = COALESCE($4, timezone), tariff_per_kwh = COALESCE($5, tariff_per_kwh),
-       open_auth = COALESCE($6, open_auth)
+       open_auth = COALESCE($6, open_auth),
+       lee_number = CASE WHEN $7::boolean THEN NULLIF($8, '') ELSE lee_number END
      WHERE id = $1 RETURNING *`,
-    [id, name ?? null, address ?? null, timezone ?? null, tariffPerKwh ?? null, openAuth ?? null]);
+    [id, name ?? null, address ?? null, timezone ?? null, tariffPerKwh ?? null, openAuth ?? null,
+      leeNumber !== undefined, leeNumber ?? '']);
   return rows[0] ? rowToHome(rows[0]) : null;
 }
 
@@ -90,4 +112,7 @@ async function remove(id) {
   return { ok: rowCount > 0, reason: rowCount ? '' : 'not found' };
 }
 
-module.exports = { list, get, getByCode, create, update, remove, rowToHome, byJoinCode, joinCode, setJoinCode };
+module.exports = {
+  list, get, getByCode, getByLeeNumber, normalLeeNumber, create, update, remove, rowToHome,
+  byJoinCode, joinCode, setJoinCode,
+};

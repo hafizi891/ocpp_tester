@@ -52,7 +52,9 @@ module.exports = function homeRoutes(ctx) {
       timezone: optionalString(b.timezone, 64, 'timezone'),
       tariffPerKwh: b.tariffPerKwh === undefined ? undefined : Number(b.tariffPerKwh),
       openAuth: b.openAuth === undefined ? undefined : Boolean(b.openAuth),
+      leeNumber: homes.normalLeeNumber(b.leeNumber),
     };
+    if (out.leeNumber === null) throw httpError(400, 'Lee number: letters and digits, with . _ / - or spaces inside, up to 32');
     if (!partial && !out.name) throw httpError(400, 'name is required');
     if (out.name === '') throw httpError(400, 'name cannot be empty');
     if (out.tariffPerKwh !== undefined && !(out.tariffPerKwh >= 0 && out.tariffPerKwh < 100)) throw httpError(400, 'tariff must be 0 to 100 RM per kWh');
@@ -75,15 +77,26 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ...home, pi: pi ? { serial: pi.serial, name: pi.name, online: p ? p.online : null, since: p?.since || null } : null });
   }));
 
+  // The Lee number belongs to one home only
+  async function assertLeeFree(leeNumber, homeId = null) {
+    if (!leeNumber) return;
+    const other = await homes.getByLeeNumber(leeNumber);
+    if (other && other.id !== homeId) throw httpError(409, `Lee number ${leeNumber} is already used by home "${other.name}"`);
+  }
+
   r.post('/homes', requirePermission('homes.manage'), wrap(async (req, res) => {
-    const home = await homes.create(homeBody(req.body || {}, false));
-    await audit(req.user.username, 'home.created', { name: home.name }, home.id);
+    const body = homeBody(req.body || {}, false);
+    await assertLeeFree(body.leeNumber);
+    const home = await homes.create(body);
+    await audit(req.user.username, 'home.created', { name: home.name, leeNumber: home.leeNumber || null }, home.id);
     res.status(201).json(home);
   }));
 
   r.patch('/homes/:homeId', requirePermission('homes.manage'), wrap(async (req, res) => {
     const home = await loadHome(req);
-    const updated = await homes.update(home.id, homeBody(req.body || {}, true));
+    const body = homeBody(req.body || {}, true);
+    await assertLeeFree(body.leeNumber, home.id);
+    const updated = await homes.update(home.id, body);
     await audit(req.user.username, 'home.updated', req.body || {}, home.id);
     res.json(updated);
   }));

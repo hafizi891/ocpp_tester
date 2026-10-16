@@ -8,6 +8,7 @@ const users   = require('../db/users');
 const homes   = require('../db/homes');
 const devices = require('../db/devices');
 const { getSetting, setSetting, audit, auditList } = require('../db/misc');
+const { transaction } = require('../db/pool');
 const signing = require('../auth/signing');
 const { hashPassword, newPassword } = require('../auth/crypto');
 const { requirePermission, requirePerson, homeScope, canSeeHome, assertHome } = require('../auth/access');
@@ -158,6 +159,40 @@ module.exports = function adminRoutes(ctx) {
     }
     await audit(req.user.username, 'device.approved', { serials: approved, homeId: homeId ?? null });
     res.json({ approved });
+  }));
+
+  // A technician sets up a new Pi at the house, from the EV Charging app over Bluetooth: the home
+  // is made from the Lee number (the house's ID in the customer system), the Pi is approved into
+  // it, and the home is linked to the technician. Only a Pi still pending and in no home, and
+  // only a Lee number no other home uses, so a typo cannot attach a Pi to someone else's home.
+  r.post('/devices/:serial/claim', requirePermission('pis.claim'), requirePerson, wrap(async (req, res) => {
+    const b = req.body || {};
+    const device = await devices.get(req.params.serial);
+    if (!device) throw httpError(404, 'unknown Pi');
+    if (device.status !== 'pending' || device.homeId) throw httpError(409, 'this Pi is already set up; ask the office to move it');
+    const leeNumber = homes.normalLeeNumber(b.leeNumber);
+    if (!leeNumber) throw httpError(400, 'enter the Lee number: letters and digits, with . _ / - or spaces inside, up to 32');
+    if (await homes.getByLeeNumber(leeNumber)) throw httpError(409, `Lee number ${leeNumber} is already set up; ask the office`);
+    const name = String(b.name ?? '').trim() || `Lee ${leeNumber}`;
+    const address = String(b.address ?? '').trim();
+    if (name.length > 80) throw httpError(400, 'name: at most 80 characters');
+    if (address.length > 200) throw httpError(400, 'address: at most 200 characters');
+
+    let home;
+    try {
+      home = await transaction(async c => {
+        const h = await homes.create({ name, address, leeNumber }, c);
+        if (!(await devices.claim(device.serial, h.id, c))) throw httpError(409, 'this Pi was just set up by someone else');
+        if (homeScope(req.user) !== null) await users.addHome(req.user.username, h.id, c);
+        return h;
+      });
+    } catch (e) {
+      // Two claims at once with the same Lee number: the unique index refuses the second
+      if (e.code === '23505') throw httpError(409, `Lee number ${leeNumber} is already set up; ask the office`);
+      throw e;
+    }
+    await audit(req.user.username, 'device.claimed', { serial: device.serial, leeNumber }, home.id);
+    res.status(201).json({ home, device: await devices.get(device.serial) });
   }));
 
   r.patch('/devices/:serial', requirePermission('pis.approve'), requirePerson, wrap(async (req, res) => {

@@ -115,4 +115,9 @@ async function namesByTag(homeId) {
   return new Map(rows.map(r => [r.id_tag, r.username]));
 }
 
-module.exports = { get, getWithHash, list, countByRole, create, update, setPassword, forLogin, remove, namesByTag, byTag, setCard };
+// Links one more home to an account (a technician gets the home they just set up). db: a transaction client.
+async function addHome(username, homeId, db = pool) {
+  await db.query('INSERT INTO user_homes (username, home_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [username, homeId]);
+}
+
+module.exports = { get, getWithHash, list, countByRole, create, update, setPassword, forLogin, remove, namesByTag, byTag, setCard, addHome };
