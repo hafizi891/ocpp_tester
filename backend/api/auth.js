@@ -17,6 +17,7 @@ const homes    = require('../db/homes');
 const tags     = require('../db/tags');
 const users    = require('../db/users');
 const { wrap, httpError } = require('./util');
+const vpn      = require('../vpn');
 
 module.exports = function authRoutes({ log, hub }) {
   const r = express.Router();
@@ -35,6 +36,16 @@ module.exports = function authRoutes({ log, hub }) {
       chargers: hub.list([home.id]).map(c => c.id),
       generatedAt: new Date().toISOString(),
     });
+  }));
+
+  // The Pi's single-use VPN key, once it is set up in a home. Signed with its device key, so only
+  // that Pi gets it; the golden image carries no VPN identity (vpn.js).
+  r.post('/pi/vpn-key', wrap(async (req, res) => {
+    const device = await verifyPi(req.headers['x-cpms-pi'], 'vpn-key');
+    const authKey = await vpn.keyFor(device.serial);
+    await audit('', 'device.vpn_key', { serial: device.serial }, device.homeId);
+    log(`vpn key for ${device.serial} (${device.hostname || device.name})`);
+    res.json({ loginServer: vpn.loginServer(), authKey });
   }));
 
   r.post('/login', wrap(async (req, res) => {

@@ -35,6 +35,11 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Optional VPN for IT: approved Pis get a single-use Headscale key; empty HEADSCALE_URL = off
+      HEADSCALE_URL: ${HEADSCALE_URL:-}
+      HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:-}
+      HEADSCALE_USER_ID: ${HEADSCALE_USER_ID:-1}
+      HEADSCALE_TAG: ${HEADSCALE_TAG:-tag:customer-pi}
     volumes:
       - cpms_data:/data
     depends_on:

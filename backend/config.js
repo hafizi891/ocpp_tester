@@ -53,6 +53,15 @@ module.exports = {
   mqttPiUsername:       process.env.MQTT_PI_USERNAME || '',
   mqttPiPassword:       process.env.MQTT_PI_PASSWORD || '',
 
+  // VPN for IT's SSH access: approved Pis get a single-use key for this Headscale (vpn.js).
+  // Empty URL = off. The API key comes from `headscale apikeys create`.
+  headscale: {
+    url:     (process.env.HEADSCALE_URL || '').replace(/\/+$/, ''),
+    apiKey:  process.env.HEADSCALE_API_KEY || '',
+    userId:  process.env.HEADSCALE_USER_ID || '1',
+    tag:     process.env.HEADSCALE_TAG || 'tag:customer-pi',
+  },
+
   // Outgoing email (account details). Empty host = off.
   smtp: {
     host:       process.env.SMTP_HOST || '',
