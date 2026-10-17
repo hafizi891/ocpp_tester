@@ -28,6 +28,7 @@ const { hashPassword, newPassword } = require('./auth/crypto');
 const { requireUser } = require('./auth/access');
 const { OcppHub }      = require('./ocpp/hub');
 const { SolarManager } = require('./ocpp/solar');
+const { CardSync }     = require('./ocpp/cardSync');
 const { startRemote }  = require('./sites/remote');
 const { attachLive }   = require('./live');
 const { wrap, errorHandler } = require('./api/util');
@@ -81,12 +82,13 @@ async function main() {
   await hub.init();
   const solar = new SolarManager(hub, log);
   await solar.init();
+  const cardSync = new CardSync({ hub, log, delayMs: config.cardSyncDelayS * 1000 }).start();
   const remote = config.mqttUrl
     ? startRemote({ url: config.mqttUrl, username: config.mqttUsername, password: config.mqttPassword }, log)
     : null;
 
   const ctx = {
-    hub, solar, remote, log, ocppUrl,
+    hub, solar, remote, cardSync, log, ocppUrl,
     publicUrl: config.publicUrl,
     defaultMaxKw: config.defaultChargerMaxKw,
     mqttPublicUrl: config.mqttPublicUrl,

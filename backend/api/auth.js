@@ -19,7 +19,7 @@ const users    = require('../db/users');
 const { wrap, httpError } = require('./util');
 const vpn      = require('../vpn');
 
-module.exports = function authRoutes({ log, hub }) {
+module.exports = function authRoutes({ log, hub, cardSync }) {
   const r = express.Router();
 
   // The Pi proxy's copy of its home's cards, so it can answer Authorize while the internet is down.
@@ -79,6 +79,8 @@ module.exports = function authRoutes({ log, hub }) {
     }
     await users.setCard(req.user.username, idTag || null);
     await audit(req.user.username, idTag ? 'user.card_set' : 'user.card_removed', { idTag: idTag || null });
+    // The chargers of this person's homes check cards themselves while the Pi is down
+    await cardSync?.homesChanged(req.user.homes);
     res.json({ user: await users.get(req.user.username) });
   }));
 

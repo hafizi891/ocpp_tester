@@ -323,6 +323,7 @@ module.exports = function homeRoutes(ctx) {
       parentIdTag: optionalString(b.parentIdTag, 20, 'parent card') || null, note: optionalString(b.note, 200, 'note') || '',
     });
     await audit(req.user.username, 'card.saved', { idTag, status }, home.id);
+    await ctx.cardSync?.homeChanged(home.id);
     res.json(tag);
   }));
 
@@ -330,6 +331,7 @@ module.exports = function homeRoutes(ctx) {
     const home = await loadHome(req);
     if (!(await tags.remove(home.id, req.params.idTag))) throw httpError(404, 'card not found');
     await audit(req.user.username, 'card.removed', { idTag: req.params.idTag }, home.id);
+    await ctx.cardSync?.homeChanged(home.id);
     res.json({ ok: true });
   }));
 

@@ -40,13 +40,18 @@ async function startServer(extraEnv = {}) {
   child.stderr.on('data', d => { output += d; });
 
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) {
+  // A cold start can take several seconds (first run, virus scan of node); wait up to 30 s
+  let up = false;
+  for (let i = 0; i < 300 && !up; i++) {
     try {
-      const r = await fetch(`${base}/api/health`);
-      if (r.ok) break;
+      up = (await fetch(`${base}/api/health`)).ok;
     } catch { /* not up yet */ }
     if (child.exitCode !== null) throw new Error(`server exited:\n${output}`);
-    await new Promise(r => setTimeout(r, 100));
+    if (!up) await new Promise(r => setTimeout(r, 100));
+  }
+  if (!up) {
+    child.kill('SIGTERM');
+    throw new Error(`server did not start within 30 s:\n${output}`);
   }
 
   async function api(method, url, body, token) {

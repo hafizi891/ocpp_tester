@@ -8,6 +8,8 @@
 
 const sessionsDb     = require('../db/sessions');
 const tagsDb         = require('../db/tags');
+const homesDb        = require('../db/homes');
+const { buildList }  = require('../ocpp/cardSync');
 const profilesDb     = require('../db/profiles');
 const reservationsDb = require('../db/reservations');
 const ocppDb         = require('../db/ocpp');
@@ -282,18 +284,21 @@ async function localListVersion(ctx, id) {
 
 command('ocpp.local_list_version', 'chargers.view', async (ctx, req) => localListVersion(ctx, cpArg(req)));
 
+// The same list the automatic card sync sends (ocpp/cardSync.js): listed cards and homeowners'
+// own cards. Normally not needed; this sends it now, even if the charger reports the same version.
 command('ocpp.send_local_list', 'chargers.maintain', async (ctx, req) => {
-  const tags = await tagsDb.list(ctx.home.id);
-  const [, info] = await localListVersion(ctx, cpArg(req));
-  if (info.version === -1) throw new CommandError('this charger does not support a local list');
-  const version = info.version + 1;
-  const entries = tags.map(t => ({
-    idTag: t.idTag,
-    idTagInfo: Object.fromEntries(Object.entries({ status: t.status || 'Accepted', expiryDate: iso(t.expiryDate), parentIdTag: t.parentIdTag }).filter(([, v]) => v)),
-  }));
-  const r = await send(ctx, cpArg(req), 'SendLocalList', { listVersion: version, updateType: 'Full', localAuthorizationList: entries });
-  return [expect(r, { Accepted: `{cp} now has ${entries.length} card${entries.length === 1 ? '' : 's'} in its local list (version ${version})` },
-    { Failed: 'could not store the list', NotSupported: 'does not support a local list', VersionMismatch: 'reported a list version mismatch; try again' }), null];
+  const point = find(ctx, cpArg(req));
+  if (point.connectionState !== 'connected') throw new CommandError(`${point.id} is offline, so nothing was sent`);
+  let result;
+  try {
+    result = await ctx.cardSync.syncCharger(point.id, { force: true });
+  } catch (err) {
+    throw new CommandError(err.message);
+  }
+  if (result === 'unsupported') throw new CommandError(`${point.id} does not support a local list`);
+  if (result !== 'sent') throw new CommandError(`${point.id} ${result}`);
+  const count = (await buildList(ctx.home.id)).length;
+  return [`${point.id} now has ${count} card${count === 1 ? '' : 's'} in its local list (version ${await homesDb.cardListVersion(ctx.home.id)})`, null];
 }, { confirm: true });
 
 command('ocpp.clear_cache', 'chargers.maintain', async (ctx, req) => {
@@ -351,12 +356,14 @@ command('cpms.tag_save', 'cards.manage', async (ctx, req) => {
   if (!idTag || idTag.length > 20) throw new CommandError('card ID must be 1-20 characters (OCPP limit)');
   if (!TAG_STATUSES.includes(status)) throw new CommandError(`status must be one of ${TAG_STATUSES.join(', ')}`);
   await tagsDb.upsert(ctx.home.id, { idTag, status, expiryDate: req.expiry_date || null, parentIdTag: req.parent_id_tag || null, note: req.note || '' });
+  await ctx.cardSync?.homeChanged(ctx.home.id);
   return [`Card ${idTag} saved (${status})`, null];
 });
 
 command('cpms.tag_delete', 'cards.manage', async (ctx, req) => {
   const idTag = String(req.id_tag ?? '').trim();
   await tagsDb.remove(ctx.home.id, idTag);
+  await ctx.cardSync?.homeChanged(ctx.home.id);
   return [`Card ${idTag} removed`, null];
 });
 

@@ -104,6 +104,18 @@ async function update(id, { name, address, timezone, tariffPerKwh, openAuth, lee
   return rows[0] ? rowToHome(rows[0]) : null;
 }
 
+// The home's card list version (ocpp/cardSync.js): read it, or raise it after a card change
+async function cardListVersion(id) {
+  const { rows } = await pool.query('SELECT card_list_version FROM homes WHERE id = $1', [id]);
+  return rows[0]?.card_list_version ?? null;
+}
+
+async function bumpCardListVersion(id) {
+  const { rows } = await pool.query(
+    'UPDATE homes SET card_list_version = card_list_version + 1 WHERE id = $1 RETURNING card_list_version', [id]);
+  return rows[0]?.card_list_version ?? null;
+}
+
 // Refused while chargers still belong to the home (they must be moved or removed first)
 async function remove(id) {
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM chargers WHERE home_id = $1', [id]);
@@ -114,5 +126,5 @@ async function remove(id) {
 
 module.exports = {
   list, get, getByCode, getByLeeNumber, normalLeeNumber, create, update, remove, rowToHome,
-  byJoinCode, joinCode, setJoinCode,
+  byJoinCode, joinCode, setJoinCode, cardListVersion, bumpCardListVersion,
 };

@@ -57,7 +57,7 @@ module.exports = function siteRoutes(ctx) {
     if (typeof body.cmd !== 'string') throw httpError(400, 'cmd is required');
     const { status, body: reply } = await commands.run({
       user: req.user, home: site.home, device: site.device, hub: ctx.hub, solar: ctx.solar, remote: ctx.remote,
-      publicUrl: ctx.publicUrl, ocppUrl: ctx.ocppUrl,
+      cardSync: ctx.cardSync, publicUrl: ctx.publicUrl, ocppUrl: ctx.ocppUrl,
     }, body);
     ctx.log(`site ${req.user.username} -> ${serial}: ${body.cmd} => ${reply.ok === false ? `failed (${reply.msg})` : status}`);
     res.status(status).json(reply);

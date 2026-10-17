@@ -39,6 +39,8 @@ module.exports = {
   commandReplyTimeoutS: num('COMMAND_REPLY_TIMEOUT_S', 20),
   messageRetentionDays: num('MSG_RETENTION_DAYS', 14),
   defaultChargerMaxKw:  num('DEFAULT_CHARGER_MAX_KW', 22),
+  // Seconds after a card change before the home's chargers get their new card list
+  cardSyncDelayS:       num('CARD_SYNC_DELAY_S', 30),
 
   // Optional first admin, created at start when no admin exists
   bootstrapAdmin:       process.env.BOOTSTRAP_ADMIN || '',

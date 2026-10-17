@@ -97,6 +97,8 @@ module.exports = function adminRoutes(ctx) {
     const email = emailParam(b.email);
     await users.update(target.username, { role, idTag: target.idTag, email: email ?? target.email, homes: homeIds });
     await audit(req.user.username, 'user.updated', { username: target.username, role, homes: homeIds, ...(email !== undefined ? { email: email || null } : {}) });
+    // Their card now works at other homes: those homes' chargers need a new card list
+    if (target.idTag && homeIds) await ctx.cardSync?.homesChanged([...target.homes, ...homeIds]);
     res.json({ user: await users.get(target.username) });
   }));
 
@@ -118,6 +120,7 @@ module.exports = function adminRoutes(ctx) {
     checkRole(req.user, target.role);
     if (!(await users.remove(req.params.username))) throw httpError(404, 'unknown user');
     await audit(req.user.username, 'user.removed', { username: req.params.username });
+    if (target.idTag) await ctx.cardSync?.homesChanged(target.homes);
     res.json({ ok: true });
   }));
 
