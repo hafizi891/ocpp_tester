@@ -76,8 +76,16 @@ test('a technician claims a Pi: home made, Pi approved into it, home linked to t
 
   assert.deepEqual((await srv.api('GET', '/api/homes', undefined, tech)).data.map(h => h.leeNumber), ['LEE 0042']);
   assert.deepEqual((await srv.api('GET', '/api/homes', undefined, tech2)).data, []);
-  // The app reaches the new home by the Pi's serial, and the next pass lists the Pi as set up
-  assert.equal((await srv.api('GET', '/api/sites', undefined, tech)).data.sites.map(s => s.serial).includes('PI0100'), true);
+  // The technician's site list shows the new home with its Lee number, Pi and chargers;
+  // the app reaches it by the Pi's serial, and the next pass lists the Pi as set up
+  const sites = (await srv.api('GET', '/api/sites', undefined, tech)).data.sites;
+  assert.equal(sites.length, 1);
+  assert.equal(sites[0].serial, 'PI0100');
+  assert.equal(sites[0].lee_number, 'LEE 0042');
+  assert.equal(sites[0].address, 'Jalan 1');
+  assert.equal(sites[0].pi.serial, 'PI0100');
+  assert.deepEqual(sites[0].chargers, []);
+  assert.deepEqual((await srv.api('GET', '/api/sites', undefined, tech2)).data.sites, []);
   const p = await passFor(tech);
   assert.equal(p.devices.find(d => d.serial === 'PI0100').status, 'approved');
   assert.ok(p.body.chargers.includes('PI0100'));

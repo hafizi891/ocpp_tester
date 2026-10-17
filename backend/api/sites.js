@@ -32,7 +32,8 @@ module.exports = function siteRoutes(ctx) {
     const sites = homeRows.map(home => {
       const pi = pis.find(d => d.homeId === home.id);
       const piPresence = pi && ctx.remote ? ctx.remote.presence(pi.serial) : null;
-      const chargersOnline = ctx.hub.list([home.id]).some(c => c.connectionState === 'connected');
+      const points = ctx.hub.list([home.id]);
+      const chargersOnline = points.some(c => c.connectionState === 'connected');
       return {
         serial: pi ? pi.serial : home.code,
         name: home.name,
@@ -42,6 +43,11 @@ module.exports = function siteRoutes(ctx) {
         online: chargersOnline || Boolean(piPresence?.online),
         pi_online: piPresence ? piPresence.online : null,
         since: piPresence?.since || null,
+        // For the technician's site list
+        lee_number: home.leeNumber || '',
+        address: home.address || '',
+        pi: pi ? { serial: pi.serial, hostname: pi.hostname || '', name: pi.name || '' } : null,
+        chargers: points.map(c => ({ id: c.id, name: c.name || '', online: c.connectionState === 'connected' })),
       };
     });
     res.json({ remote: ctx.remote ? ctx.remote.state() : 'off', sites });
