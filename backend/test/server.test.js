@@ -367,14 +367,17 @@ test('roles: staff, technician and viewer each get only their part', async () =>
   assert.equal((await srv.api('PUT', `/api/homes/${homeA.id}/id-tags/X1`, { status: 'Accepted' }, tech)).status, 403);
   // A technician sees every session of the assigned home, not only their own card's
   assert.ok((await srv.api('GET', `/api/sessions?homeId=${homeA.id}`, undefined, tech)).data.some(s => s.idTag === 'TAG-A'));
-  // The Pi only knows admin / read / driver: a technician's pass says admin, limited to their homes' Pis
+  // The Pi only knows admin / read / driver: a technician's pass says admin. On site it opens any
+  // Pi (no list), and carries every approved Pi's key so the app can check the Pi is genuine;
+  // remote access above stays limited to their homes
   const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const jwk = publicKey.export({ format: 'jwk' });
   const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
   const pass = await srv.api('POST', '/api/pass', { app_key: raw }, tech);
   assert.equal(JSON.parse(Buffer.from(pass.data.pass, 'base64')).role, 'admin');
-  assert.ok(pass.data.devices.every(d => d.serial === 'PI0001' || d.serial === 'PROXYPI1'));
-  assert.ok(Array.isArray(JSON.parse(Buffer.from(pass.data.pass, 'base64')).chargers));
+  assert.equal(JSON.parse(Buffer.from(pass.data.pass, 'base64')).chargers, undefined);
+  assert.ok(pass.data.devices.some(d => d.serial === 'PI0001'));
+  assert.ok(pass.data.devices.every(d => d.status === 'approved' || d.status === 'pending'));
 
   // Viewer: sees, cannot change; its pass is read-only on the Pi
   const viewerPass = await srv.api('POST', '/api/pass', { app_key: raw }, reader);
