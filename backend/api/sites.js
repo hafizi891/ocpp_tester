@@ -9,6 +9,7 @@ const devices  = require('../db/devices');
 const commands = require('../sites/commands');
 const vpn      = require('../vpn');
 const { homeScope, canSeeHome } = require('../auth/access');
+const { can } = require('../auth/permissions');
 const { wrap, httpError } = require('./util');
 
 module.exports = function siteRoutes(ctx) {
@@ -29,8 +30,10 @@ module.exports = function siteRoutes(ctx) {
 
   r.get('/sites', wrap(async (req, res) => {
     const scope = homeScope(req.user);
+    // VPN details (addresses for IT's SSH access) are for technicians, not homeowners or viewers
+    const showVpn = can(req.user, 'pis.claim');
     const [homeRows, pis, vpnNodes] = await Promise.all([
-      homes.list(scope), devices.list({ homeIds: scope, status: 'approved' }), vpn.piNodes(),
+      homes.list(scope), devices.list({ homeIds: scope, status: 'approved' }), showVpn ? vpn.piNodes() : null,
     ]);
     const sites = homeRows.map(home => {
       const pi = pis.find(d => d.homeId === home.id);

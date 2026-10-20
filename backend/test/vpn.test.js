@@ -116,4 +116,15 @@ test('the site list shows whether each Pi is on the VPN, asking Headscale at mos
   assert.equal(vpnOf('VPNPI001').joined, false, 'registered without a hostname: not matched');
   await srv.api('GET', '/api/sites', undefined, admin);
   assert.equal(nodeCalls, 1);
+
+  // Technicians see it for their homes; a homeowner of the same home does not
+  const homeId = sites.find(s => s.serial === 'VPNPI002').home_id;
+  for (const [username, role] of [['vpntech', 'technician'], ['vpnowner', 'driver']]) {
+    const r = await srv.api('POST', '/api/users', { username, role, homes: [homeId], password: `${username}-password` }, admin);
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+  }
+  const siteFor = async username => (await srv.api('GET', '/api/sites', undefined, await srv.login(username, `${username}-password`)))
+    .data.sites.find(s => s.serial === 'VPNPI002');
+  assert.equal((await siteFor('vpntech')).pi.vpn.ip, '100.64.0.9');
+  assert.equal((await siteFor('vpnowner')).pi.vpn, null);
 });
