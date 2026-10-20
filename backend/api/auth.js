@@ -89,9 +89,13 @@ module.exports = function authRoutes({ log, hub, cardSync }) {
     const user = req.user;
     const appKey = parsePublicKey(req.body?.app_key);
     const passHours = await getSetting('pass_hours', 48);
-    const reachable = await devices.list({ homeIds: homeScope(user), status: 'approved' });
+    // Technicians (pis.claim) open any Pi over Bluetooth: they work at whichever house they are
+    // sent to, and Bluetooth needs them standing at the Pi. Their remote access and site list
+    // stay limited to their own homes. Homeowners only reach their own home's Pi.
+    const onSite = can(user, 'pis.claim');
+    const reachable = await devices.list({ homeIds: onSite ? null : homeScope(user), status: 'approved' });
     // Who sets up new Pis at the house also reaches the ones not set up yet (pending, no home)
-    const claimable = can(user, 'pis.claim') ? (await devices.list({ status: 'pending' })).filter(d => !d.homeId) : [];
+    const claimable = onSite ? (await devices.list({ status: 'pending' })).filter(d => !d.homeId) : [];
     const listed = [...reachable.map(d => ({ d, status: 'approved' })), ...claimable.map(d => ({ d, status: 'pending' }))];
     const now = Math.floor(Date.now() / 1000);
     const pass = {
@@ -102,9 +106,9 @@ module.exports = function authRoutes({ log, hub, cardSync }) {
       exp: now + passHours * 3600,
       app_key: appKey.toString('base64'),
       jti: crypto.randomBytes(8).toString('hex'),
-      // Staff may open every Pi; anyone else only the Pis of their homes
-      // Everyone but all-homes staff is limited to the Pis of their homes
-      ...(seesAllHomes(user) ? {} : { chargers: listed.map(x => x.d.serial) }),
+      // Staff and technicians may open every Pi; homeowners (and viewers limited by an API key's
+      // homes) only the Pis listed here
+      ...(seesAllHomes(user) || onSite ? {} : { chargers: listed.map(x => x.d.serial) }),
       ...(user.idTag ? { id_tag: user.idTag } : {}),
     };
     const bytes = Buffer.from(JSON.stringify(pass));

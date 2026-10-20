@@ -44,9 +44,10 @@ test.before(async () => {
 
 test.after(() => srv.stop());
 
-test('a technician\'s pass reaches Pis not set up yet; a homeowner\'s does not', async () => {
+test('a technician\'s pass opens any Pi, including ones not set up yet; a homeowner\'s only theirs', async () => {
   const p = await passFor(tech);
-  assert.deepEqual(p.body.chargers.sort(), ['PI0100', 'PI0200', 'PI0300']);
+  assert.equal(p.body.chargers, undefined, 'no list: the Pi accepts a technician at any house');
+  assert.deepEqual(p.devices.map(x => x.serial).sort(), ['PI0100', 'PI0200', 'PI0300']);
   const d = p.devices.find(x => x.serial === 'PI0100');
   assert.equal(d.status, 'pending');
   assert.match(d.fingerprint, /^[0-9a-f]{16}$/);
@@ -88,7 +89,8 @@ test('a technician claims a Pi: home made, Pi approved into it, home linked to t
   assert.deepEqual((await srv.api('GET', '/api/sites', undefined, tech2)).data.sites, []);
   const p = await passFor(tech);
   assert.equal(p.devices.find(d => d.serial === 'PI0100').status, 'approved');
-  assert.ok(p.body.chargers.includes('PI0100'));
+  // Another technician can still open it on site, but does not see the home in their list
+  assert.equal((await passFor(tech2)).devices.find(d => d.serial === 'PI0100').status, 'approved');
 
   const log = (await srv.api('GET', '/api/audit', undefined, admin)).data;
   const entry = log.find(e => e.action === 'device.claimed');
@@ -104,7 +106,7 @@ test('a Pi that is set up, or a Lee number in use, cannot be claimed again', asy
   // Approved by staff in the dashboard (no home yet): not claimable either
   await srv.api('POST', '/api/devices/PI0300/approve', {}, admin);
   assert.equal((await claim(tech2, 'PI0300', { leeNumber: 'L-300' })).status, 409);
-  assert.equal((await passFor(tech2)).body.chargers.includes('PI0300'), false);
+  assert.equal((await passFor(tech2)).devices.find(d => d.serial === 'PI0300').status, 'approved');
 });
 
 test('two claims of one Lee number at once: one wins', async () => {
