@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const http = require('http');
 const { startServer } = require('./helpers');
 
-let srv, admin, fake, calls = [], keyNo = 0;
+let srv, admin, fake, calls = [], keyNo = 0, nodeCalls = 0;
 
 function newPi(serial) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -31,8 +31,16 @@ test.before(async () => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
-      calls.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body || '{}') });
       res.setHeader('Content-Type', 'application/json');
+      if (req.method === 'GET' && req.url === '/api/v1/node') {
+        nodeCalls++;
+        return res.end(JSON.stringify({ nodes: [
+          { name: 'charger-vpn001', online: true, ipAddresses: ['100.64.0.9', 'fd7a::9'], lastSeen: '2026-10-20T03:00:00Z', tags: ['tag:customer-pi'] },
+          // Same hostname but not a Pi's tag (an admin laptop named like a Pi): ignored
+          { name: 'charger-other', online: true, ipAddresses: ['100.64.0.10'], tags: ['tag:admin'] },
+        ] }));
+      }
+      calls.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body || '{}') });
       res.end(JSON.stringify({ preAuthKey: { key: `hskey-auth-test${++keyNo}`, reusable: false } }));
     });
   });
@@ -87,4 +95,25 @@ test('only an approved Pi in a home, signed with its own key, gets a VPN key', a
 
   const log = (await srv.api('GET', '/api/audit', undefined, admin)).data;
   assert.ok(log.some(e => e.action === 'device.vpn_key' && e.detail.serial === pi.serial));
+});
+
+test('the site list shows whether each Pi is on the VPN, asking Headscale at most once a minute', async () => {
+  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
+  const token = /BLE_WIFI_REGISTER_TOKEN="([^"]+)"/.exec(env)[1];
+  for (const [serial, hostname] of [['VPNPI002', 'charger-vpn001'], ['VPNPI003', 'charger-other']]) {
+    const reg = await fetch(`${srv.base}/api/devices/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ serial, public_key: newPi(serial).raw, name: 'CP', hostname }),
+    });
+    assert.equal(reg.status, 201);
+    const home = (await srv.api('POST', '/api/homes', { name: `Home ${serial}` }, admin)).data;
+    await srv.api('POST', `/api/devices/${serial}/approve`, { homeId: home.id }, admin);
+  }
+  const sites = (await srv.api('GET', '/api/sites', undefined, admin)).data.sites;
+  const vpnOf = serial => sites.find(s => s.serial === serial).pi.vpn;
+  assert.deepEqual(vpnOf('VPNPI002'), { joined: true, online: true, ip: '100.64.0.9', last_seen: '2026-10-20T03:00:00Z' });
+  assert.deepEqual(vpnOf('VPNPI003'), { joined: false, online: false, ip: '', last_seen: null });
+  assert.equal(vpnOf('VPNPI001').joined, false, 'registered without a hostname: not matched');
+  await srv.api('GET', '/api/sites', undefined, admin);
+  assert.equal(nodeCalls, 1);
 });

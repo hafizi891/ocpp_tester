@@ -7,6 +7,7 @@ const express  = require('express');
 const homes    = require('../db/homes');
 const devices  = require('../db/devices');
 const commands = require('../sites/commands');
+const vpn      = require('../vpn');
 const { homeScope, canSeeHome } = require('../auth/access');
 const { wrap, httpError } = require('./util');
 
@@ -28,9 +29,16 @@ module.exports = function siteRoutes(ctx) {
 
   r.get('/sites', wrap(async (req, res) => {
     const scope = homeScope(req.user);
-    const [homeRows, pis] = await Promise.all([homes.list(scope), devices.list({ homeIds: scope, status: 'approved' })]);
+    const [homeRows, pis, vpnNodes] = await Promise.all([
+      homes.list(scope), devices.list({ homeIds: scope, status: 'approved' }), vpn.piNodes(),
+    ]);
     const sites = homeRows.map(home => {
       const pi = pis.find(d => d.homeId === home.id);
+      // null: no VPN on this server, or Headscale not reachable; joined false: not on it yet
+      const node = pi && vpnNodes ? vpnNodes.get(pi.hostname) : undefined;
+      const piVpn = !pi || !vpnNodes ? null
+        : node ? { joined: true, online: node.online, ip: node.ip, last_seen: node.lastSeen }
+          : { joined: false, online: false, ip: '', last_seen: null };
       const piPresence = pi && ctx.remote ? ctx.remote.presence(pi.serial) : null;
       const points = ctx.hub.list([home.id]);
       const chargersOnline = points.some(c => c.connectionState === 'connected');
@@ -46,7 +54,7 @@ module.exports = function siteRoutes(ctx) {
         // For the technician's site list
         lee_number: home.leeNumber || '',
         address: home.address || '',
-        pi: pi ? { serial: pi.serial, hostname: pi.hostname || '', name: pi.name || '' } : null,
+        pi: pi ? { serial: pi.serial, hostname: pi.hostname || '', name: pi.name || '', vpn: piVpn } : null,
         chargers: points.map(c => ({ id: c.id, name: c.name || '', online: c.connectionState === 'connected' })),
       };
     });

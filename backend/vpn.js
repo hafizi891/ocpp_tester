@@ -44,4 +44,41 @@ async function keyFor(serial) {
   return key;
 }
 
-module.exports = { enabled, keyFor, loginServer: () => config.headscale.url };
+// Pis on the VPN, by hostname (each Pi joins with its own hostname, tagged for Pis). Asked at
+// most once a minute; when Headscale cannot be reached the last answer is kept, or null.
+let nodes = null;
+let nodesAt = 0;
+let asking = null;
+
+async function piNodes() {
+  if (!enabled()) return null;
+  if (Date.now() - nodesAt < 60 * 1000) return nodes;
+  asking ||= (async () => {
+    try {
+      const res = await fetch(`${config.headscale.url}/api/v1/node`, {
+        headers: { Authorization: `Bearer ${config.headscale.apiKey}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const body = await res.json();
+      if (!res.ok || !Array.isArray(body?.nodes)) throw new Error(`HTTP ${res.status}`);
+      const map = new Map();
+      for (const n of body.nodes) {
+        if (!(n.tags || []).includes(config.headscale.tag)) continue;
+        map.set(n.name, {
+          online: n.online === true,
+          ip: (n.ipAddresses || []).find(a => a.includes('.')) || '',
+          lastSeen: n.lastSeen || null,
+        });
+      }
+      nodes = map;
+    } catch {
+      // keep the last answer; the site list shows the VPN as unknown when there is none
+    }
+    nodesAt = Date.now();
+    asking = null;
+    return nodes;
+  })();
+  return asking;
+}
+
+module.exports = { enabled, keyFor, piNodes, loginServer: () => config.headscale.url };
