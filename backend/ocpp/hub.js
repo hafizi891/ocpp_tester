@@ -10,6 +10,7 @@
 //   carries homeId so the live layer can send it only to that home's viewers.
 
 const EventEmitter = require('events');
+const { meterReading } = require('./meter');
 const crypto       = require('crypto');
 const config       = require('../config');
 const chargersDb   = require('../db/chargers');
@@ -26,6 +27,8 @@ const { verifyPi } = require('../auth/piAuth');
 // A charger that never answers must not block its queue for long
 const INFLIGHT_TIMEOUT_MS = (config.commandReplyTimeoutS + 5) * 1000;
 const ACTIVE_STATUSES = new Set(['Charging', 'SuspendedEV', 'SuspendedEVSE']);
+// A home's Pi adds its chargers itself up to this many; more is unusual for a house
+const MAX_CHARGERS_FROM_PI = 8;
 
 class OcppHub extends EventEmitter {
   constructor({ log = console.log } = {}) {
@@ -102,15 +105,18 @@ class OcppHub extends EventEmitter {
   // Either the charger itself (Basic Auth) or its home's Pi proxy (signed with the Pi's device key).
   async authenticate(request, pathname) {
     const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
-    const charger = id && this.chargers.get(id);
-    if (!charger) throw httpError(404, 'unknown charge point');
+    let charger = id && this.chargers.get(id);
     if (request.headers['x-cpms-pi']) {
       const device = await verifyPi(request.headers['x-cpms-pi'], 'ocpp', id);
+      // A charger the installer just plugged into the home's Pi: added to that Pi's home, so no
+      // one has to create it on the dashboard first. Reachable through the Pi only (no password).
+      if (!charger) charger = await this._addFromPi(id, device);
       // A Pi may only stand in for chargers of its own home
       if (device.homeId !== charger.homeId) throw httpError(401, 'this Pi belongs to another home');
       charger.viaPi = device.serial;
       return charger;
     }
+    if (!charger) throw httpError(404, 'unknown charge point');
     charger.viaPi = null;
     const m = /^Basic (.+)$/i.exec(request.headers.authorization || '');
     if (!m) throw httpError(401, 'Basic Auth required');
@@ -122,6 +128,16 @@ class OcppHub extends EventEmitter {
     // OCPP 1.6 Security Profile: the username is the charge point identity
     if (user !== id || !hash || !checkPassword(pass, hash)) throw httpError(401, 'wrong charge point credentials');
     return charger;
+  }
+
+  async _addFromPi(id, device) {
+    if (!/^[A-Za-z0-9._-]{1,48}$/.test(id)) throw httpError(400, 'charger id: 1-48 letters, digits, dot, dash or underscore');
+    const inHome = [...this.chargers.values()].filter(c => c.homeId === device.homeId).length;
+    if (inHome >= MAX_CHARGERS_FROM_PI) throw httpError(403, `this home already has ${inHome} chargers; add more on the dashboard`);
+    await chargersDb.create({ id, homeId: device.homeId, name: id, maxKw: config.defaultChargerMaxKw, passwordHash: null });
+    await this.reload(id);
+    this.log(`charger ${id} added to home ${device.homeId} by Pi ${device.serial}`);
+    return this.chargers.get(id);
   }
 
   attach(ws, charger, request) {
@@ -385,6 +401,8 @@ class OcppHub extends EventEmitter {
     const connectorId = Number(p.connectorId) || 1;
     const values = Array.isArray(p.meterValue) ? p.meterValue : [];
     const samples = values.length ? values[values.length - 1].sampledValue || [] : [];
+    // In memory only: the technician's live meter shows the last reading since the server started
+    charger.meter = meterReading(samples, (values.length && values[values.length - 1].timestamp) || new Date().toISOString());
     const session = (p.transactionId != null && this._findActiveByTx(charger.id, Number(p.transactionId)))
       || this.active.get(charger.id)?.get(connectorId);
 

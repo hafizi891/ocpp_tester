@@ -384,7 +384,7 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ok: true });
   }));
 
-  r.post('/homes/:homeId/car-profiles/:profileId/apply', requirePermission('chargers.control'), wrap(async (req, res) => {
+  r.post('/homes/:homeId/car-profiles/:profileId/apply', requirePermission('profiles.apply'), wrap(async (req, res) => {
     const home = await loadHome(req);
     const p = await loadCarProfile(req, home);
     const list = hub.list([home.id]);

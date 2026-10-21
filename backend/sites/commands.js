@@ -4,7 +4,7 @@
 // (POST /api/sites/:serial/commands). Names, arguments, access levels and messages match
 // ble_wifi/ocpp_bridge.py, so the apps behave the same online as over Bluetooth.
 // ocpp.*, cpms.* and driver.* run here, where the charger connections are;
-// pi.* and wifi.* are forwarded to the home's Pi over MQTT.
+// pi.*, wifi.* and load.* are forwarded to the home's Pi over MQTT.
 
 const sessionsDb     = require('../db/sessions');
 const tagsDb         = require('../db/tags');
@@ -112,6 +112,13 @@ command('ocpp.sessions', 'chargers.view', async (ctx, req) => {
     id: r.id, chargerId: r.chargerId, startedAt: iso(r.startedAt), energyKwh: r.energyKwh, amount: r.amount, status: r.status,
     transactionId: r.transactionId, idTag: r.idTag, connectorId: r.connectorId, stopReason: r.stopReason,
   })) }];
+});
+
+// The last meter reading, per phase (ocpp/meter.js); the Pi answers the same over Bluetooth
+command('ocpp.meter', 'chargers.view', async (ctx, req) => {
+  const id = find(ctx, cpArg(req)).id;
+  const reading = ctx.hub.get(id)?.meter || null;
+  return [reading ? '' : 'no reading yet', { charge_point: id, reading }];
 });
 
 command('ocpp.messages', 'chargers.view', async (ctx, req) => {
@@ -400,7 +407,7 @@ command('cpms.car_profile_delete', 'profiles.manage', async (ctx, req) => {
   return ['Car profile deleted', null];
 });
 
-command('cpms.car_profile_apply', 'chargers.control', async (ctx, req) => {
+command('cpms.car_profile_apply', 'profiles.apply', async (ctx, req) => {
   const profile = await profilesDb.getCar(Number(req.id));
   if (!profile || profile.homeId !== ctx.home.id) throw new CommandError(`unknown car profile ${req.id}`);
   const r = await send(ctx, cpArg(req), 'SetChargingProfile', P.carProfilePayload(profile, ctx.home.timezone));
@@ -440,7 +447,7 @@ command('cpms.server_log', 'chargers.view', async (ctx, req) => {
 // A driver acts only with the card on their account, never one the phone sends.
 
 function requireTag(ctx) {
-  if (!ctx.user.idTag) throw new CommandError('your account has no charging card yet; ask the operator to add one');
+  if (!ctx.user.idTag) throw new CommandError('no charging card on your account yet: add the card you tap on the charger in the EV Charging app, Account tab');
   return ctx.user.idTag;
 }
 
@@ -506,7 +513,10 @@ command('driver.cancel_reservation', 'charge.own', async (ctx, req) => {
 
 // ------------------------------------------------------------- dispatch
 
-const FORWARDED = /^(pi|wifi)\./;
+const FORWARDED = /^(pi|wifi|load)\./;
+// Anyone who sees the chargers may ask why charging is at its speed (the homeowner's Charge tab);
+// the Pi itself keeps load.set to technicians
+const FORWARDED_TO_VIEWERS = new Set(['load.status']);
 
 // ctx: { user, home, device, hub, solar, remote, publicUrl, ocppUrl }
 // Returns { status, body } with the Pi's reply shape { cmd, ok, msg, data }.
@@ -519,7 +529,8 @@ async function run(ctx, req) {
     if (!ctx.device) return { status: 200, body: { ...result, msg: 'this home has no Pi, so Pi and Wi-Fi commands are not available' } };
     if (!ctx.remote) return { status: 503, body: { error: 'remote link to the Pis is not set up on this server' } };
     // The Pi checks its own access levels; homeowners never reach pi.* or wifi.*
-    if (!can(ctx.user, 'pis.view')) throw new CommandError(`your account is not allowed to use ${name}`);
+    const needs = FORWARDED_TO_VIEWERS.has(name) ? 'chargers.view' : 'pis.view';
+    if (!can(ctx.user, needs)) return { status: 200, body: { ...result, msg: `your account is not allowed to use ${name}` } };
     const caller = { user: ctx.user.username, role: piRole(ctx.user.role), id_tag: ctx.user.idTag || '' };
     return ctx.remote.command(ctx.device.serial, caller, req);
   }

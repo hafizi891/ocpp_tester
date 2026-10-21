@@ -11,10 +11,10 @@ function labelsHtml(rows) {
     <div class="label">
       <div class="qr" data-text="chg1:${esc(serial)}:${esc(name)}"></div>
       <div class="text">
-        <div class="kind">EV charger</div>
+        <div class="kind">SolGrid Pi</div>
         <div class="name">${esc(name)}</div>
         <div class="serial">${esc(serial)}</div>
-        <div class="hint">Scan with Charger Setup</div>
+        <div class="hint">Scan in EV Charging, Set up</div>
       </div>
     </div>`).join('');
 
@@ -23,7 +23,7 @@ function labelsHtml(rows) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Charger Labels</title>
+<title>Pi Labels</title>
 <style>
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }

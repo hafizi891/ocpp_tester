@@ -28,7 +28,7 @@ const PERMISSIONS = {
   staff: [
     ...VIEW,
     'homes.manage', 'homes.join_code', 'chargers.manage', 'chargers.control',
-    'cards.manage', 'profiles.manage', 'solar.manage',
+    'cards.manage', 'profiles.manage', 'profiles.apply', 'solar.manage',
     'pis.approve', 'pis.claim', 'pis.labels',
     'users.manage_homeowners', 'users.manage_technicians',
     'charge.own',
@@ -36,12 +36,14 @@ const PERMISSIONS = {
   technician: [
     ...VIEW,
     'chargers.control', 'chargers.maintain', 'sessions.fix', 'pis.maintain',
+    'profiles.manage', 'profiles.apply',
     'homes.join_code',   // hands the code to the homeowner at installation
     'pis.claim',         // sets up a new Pi at the house: makes its home (by Lee number) and approves it
     'charge.own',
   ],
   viewer: [...VIEW],
-  driver: ['homes.view', 'chargers.view', 'sessions.view', 'charge.own'],
+  // Car profiles only set a session limit on their own charger, so homeowners manage them too
+  driver: ['homes.view', 'chargers.view', 'sessions.view', 'charge.own', 'profiles.view', 'profiles.manage', 'profiles.apply'],
 };
 
 const sets = Object.fromEntries(Object.entries(PERMISSIONS).map(([role, list]) => [role, new Set(list)]));

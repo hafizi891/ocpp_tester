@@ -324,6 +324,19 @@ test('a Pi proxy can connect for its own home\'s chargers only, signed with its 
   const stranger = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
   assert.equal(await tryConnect('A9', header('ocpp', 'A9', { key: stranger })), 401);
 
+  // A charger the installer just plugged in: added to the Pi's home on its first connect,
+  // but never for a bad signature, and never without a Pi
+  assert.equal(await tryConnect('NEWCP', header('ocpp', 'NEWCP', { key: stranger })), 401);
+  assert.equal((await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).status, 404);
+  assert.equal(await tryConnect('NEWCP2', 'x'), 401);
+  assert.equal(await new SimCharger({ url: srv.ocppUrl, id: 'NEWCP3', password: 'x' }).connect().then(() => 200, e => e.status), 404);
+  assert.equal(await tryConnect('NEWCP', header('ocpp', 'NEWCP')), 200);
+  const added = (await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).data;
+  assert.equal(added.homeId, homeA.id);
+  assert.equal(added.hasPassword, false);
+  await until(async () => (await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).data.connectionState === 'disconnected');
+  assert.equal((await srv.api('DELETE', '/api/chargers/NEWCP', undefined, admin)).status, 200);
+
   // The card list for offline use: only this Pi's home
   const list = await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('auth-list', '') } }).then(r => r.json());
   assert.equal(list.homeId, homeA.id);
@@ -412,4 +425,41 @@ test('without email set up, sign-up and forgotten passwords say so instead of fa
   assert.equal(signup.status, 503);
   assert.match(signup.data.error, /cannot send email/);
   assert.equal((await srv.api('POST', '/api/password/forgot', { login: 'newbie' })).status, 503);
+});
+
+test('a homeowner keeps car profiles for their own home and uses one on their charger', async () => {
+  let r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Ioniq', maxKw: 7.4, phases: 1 } });
+  assert.equal(r.data.ok, true, r.data.msg);
+  r = await cmd(driverA, homeA, { cmd: 'cpms.car_profiles' });
+  const car = r.data.data.profiles.find(p => p.name === 'Ioniq');
+  assert.ok(car, 'saved car is listed');
+
+  simA1.received.length = 0;
+  r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_apply', id: car.id, charge_point: 'A1' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.ok(simA1.received.some(x => x.action === 'SetChargingProfile'));
+
+  // Another home's homeowner can neither see nor use it
+  r = await cmd(driverB, homeB, { cmd: 'cpms.car_profiles' });
+  assert.equal(r.data.data.profiles.some(p => p.id === car.id), false);
+  r = await cmd(driverB, homeB, { cmd: 'cpms.car_profile_apply', id: car.id, charge_point: 'B1' });
+  assert.equal(r.data.ok, false);
+  // Read-only staff still cannot change them
+  r = await cmd(reader, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Nope', maxKw: 3 } });
+  assert.notEqual(r.data.ok, true);
+});
+
+test('the live meter keeps the last reading, per phase', async () => {
+  await simA1.call('MeterValues', {
+    connectorId: 1,
+    meterValue: [{ timestamp: '2026-10-20T08:00:00.000Z', sampledValue: [
+      { value: '231.2', unit: 'V', measurand: 'Voltage', phase: 'L1-N' },
+      { value: '15.9', unit: 'A', measurand: 'Current.Import', phase: 'L1' },
+      { value: '3600', unit: 'W', measurand: 'Power.Active.Import' },
+    ] }],
+  });
+  const r = await cmd(admin, homeA, { cmd: 'ocpp.meter', charge_point: 'A1' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.deepEqual(r.data.data.reading.phases.L1, { voltage: 231.2, current: 15.9 });
+  assert.equal(r.data.data.reading.total.power_kw, 3.6);
 });
