@@ -526,8 +526,9 @@ test('solar reaches the session charging now, in amps, and pauses under 6 A per 
   simA1.received.length = 0;
   assert.equal((await srv.api('POST', `/api/homes/${homeA.id}/solar`, { enabled: true, mode: 'manual', houseKw: 0 }, admin)).status, 200);
   await srv.api('POST', `/api/homes/${homeA.id}/solar/manual`, { kw: 20 }, admin);
-  await until(() => profiles().some(c => c.chargingProfileId === 21));
-  const later = profiles().find(c => c.chargingProfileId === 20), now = profiles().find(c => c.chargingProfileId === 21);
+  // Switching solar on sends 0 first (manual starts at 0 kW): wait for, and look at, the answer to the 20 kW
+  await until(() => profiles().some(c => c.chargingProfileId === 21 && c.chargingSchedule.chargingSchedulePeriod[0].limit > 0));
+  const later = profiles().findLast(c => c.chargingProfileId === 20), now = profiles().findLast(c => c.chargingProfileId === 21);
   assert.equal(later.chargingProfilePurpose, 'TxDefaultProfile');
   assert.equal(later.chargingSchedule.chargingRateUnit, 'A');
   assert.ok(later.chargingSchedule.chargingSchedulePeriod[0].limit >= 6);
