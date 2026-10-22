@@ -119,6 +119,20 @@ test('driver starts, follows and stops their own session through the app command
   assert.equal(r.data.data.sessions[0].status, 'completed');
 });
 
+test('a homeowner without a card still sees the charger; starting and history need the card', async () => {
+  assert.equal((await srv.api('POST', '/api/users', { username: 'cardless', role: 'driver', homes: [homeA.id], password: 'cardless-password-1' }, admin)).status, 201);
+  const owner = await srv.login('cardless', 'cardless-password-1');
+  let r = await cmd(owner, homeA, { cmd: 'driver.status' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.equal(r.data.data.has_card, false);
+  assert.equal(r.data.data.charge_points[0].state, 'available');
+  r = await cmd(owner, homeA, { cmd: 'driver.start' });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /Account tab/);
+  assert.equal((await cmd(owner, homeA, { cmd: 'driver.history' })).data.ok, false);
+  assert.equal((await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.has_card, true);
+});
+
 test('session lists only show the caller\'s own card to drivers', async () => {
   const own = (await srv.api('GET', '/api/sessions', undefined, driverA)).data;
   assert.ok(own.length >= 1 && own.every(s => s.idTag === 'TAG-A'));
@@ -154,7 +168,50 @@ test('a limit saved on one charger is re-sent only to that charger after it rebo
   await simA1.connect();
   const p = await simA1.waitFor('SetChargingProfile', 5000);
   assert.equal(p.csChargingProfiles.chargingProfileId, 10);
-  assert.equal(p.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0].limit, 3700);
+  // 3.7 kW single-phase = 16.1 A (sent in amps: a real charger ignored W limits)
+  assert.equal(p.csChargingProfiles.chargingSchedule.chargingRateUnit, 'A');
+  assert.equal(p.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0].limit, 16.1);
+});
+
+test('a session limit reaches the session charging now, in amps, and never goes below 6 A per phase', async () => {
+  // Below a 3-phase charger's minimum (6 A x 3 x 230 V = 4.14 kW): refused before anything is sent
+  simA1.received.length = 0;
+  let r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 4, phases: 3 });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /lowest limit is 4\.2 kW/);
+  // 4.1 kW is 5.9 A per phase: still below the minimum
+  assert.equal((await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 4.1, phases: 3 })).data.ok, false);
+  assert.equal(simA1.received.filter(x => x.action === 'SetChargingProfile').length, 0);
+
+  // No session: only the limit for new sessions
+  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 6.9, phases: 3 });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.match(r.data.msg, /6\.9 kW \(10 A per phase, 3-phase\)\. It applies from the next charging session/);
+  let sent = simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
+  assert.deepEqual(sent.map(c => c.chargingProfilePurpose), ['TxDefaultProfile']);
+
+  // While charging: also a TxProfile for that transaction
+  simA1.received.length = 0;
+  const start = await cmd(driverA, homeA, { cmd: 'driver.start' });
+  assert.equal(start.data.ok, true, start.data.msg);
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'charging_you');
+  const tx = simA1.transactionId;
+  assert.ok(tx, 'the charger started a transaction');
+  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 6.9, phases: 3 });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.match(r.data.msg, /session charging now is limited too/);
+  sent = simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
+  const now = sent.find(c => c.chargingProfilePurpose === 'TxProfile');
+  assert.equal(now.transactionId, tx);
+  assert.equal(now.chargingProfileId, 11);
+  assert.deepEqual(now.chargingSchedule, { chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: 10, numberPhases: 3 }] });
+
+  // Clearing removes both
+  simA1.received.length = 0;
+  r = await cmd(admin, homeA, { cmd: 'ocpp.clear_limit' });
+  assert.equal(r.data.ok, true, r.data.msg);
+  assert.deepEqual(simA1.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id), [10, 11]);
+  await cmd(driverA, homeA, { cmd: 'driver.stop' });
 });
 
 test('commands to an offline charger are refused, not queued', async () => {

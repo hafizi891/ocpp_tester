@@ -212,12 +212,32 @@ command('ocpp.schedule', 'chargers.view', async (ctx, req) => {
   }];
 });
 
+// The limit goes in amps per phase, both for new sessions (TxDefaultProfile) and for the session
+// running now (TxProfile), which a TxDefaultProfile does not reach (ocpp/profiles.js).
+// The phases come from the charger's last meter reading when it shows them, else from the app.
 command('ocpp.set_limit', 'chargers.control', async (ctx, req) => {
-  const kw = numArg(req, 'kw'), phases = intArg(req, 'phases', 3);
+  const point = find(ctx, cpArg(req));
+  const kw = numArg(req, 'kw');
+  const phases = P.phasesFromMeter(ctx.hub.get(point.id)?.meter) || intArg(req, 'phases', 3);
   if (!(kw > 0 && kw <= 350)) throw new CommandError('kW must be between 0 and 350');
   if (![1, 3].includes(phases)) throw new CommandError('phases must be 1 or 3');
-  const r = await send(ctx, cpArg(req), 'SetChargingProfile', P.limitPayload(kw, phases));
-  return [expect(r, { Accepted: `{cp} now limits charging to ${kw} kW (${phases}-phase)` }, PROFILE_FAIL), null];
+  const min = P.minKw(phases);
+  if (P.ampsFor(kw, phases) < P.MIN_AMPS) {
+    throw new CommandError(`${point.id} is ${phases}-phase, so the lowest limit is ${min} kW (${P.MIN_AMPS} A per phase); `
+      + 'set at least that, or stop charging instead');
+  }
+  const amps = P.ampsFor(kw, phases);
+  const r = await send(ctx, point.id, 'SetChargingProfile', P.limitPayload(kw, phases));
+  expect(r, { Accepted: '' }, PROFILE_FAIL);
+  let now = ' It applies from the next charging session.';
+  const s = activeSession(ctx, point.id);
+  if (s) {
+    const t = await send(ctx, point.id, 'SetChargingProfile', P.sessionLimitPayload(kw, phases, s.transactionId, s.connectorId || 1));
+    now = t.reply.status === 'Accepted'
+      ? ' The session charging now is limited too, within a few seconds.'
+      : ` The session charging now refused it (${t.reply.status || 'no answer'}), so it applies from the next session.`;
+  }
+  return [`${point.id} now limits charging to ${kw} kW (${amps} A per phase, ${phases}-phase).${now}`, { kw, amps, phases, session: Boolean(s) }];
 });
 
 command('ocpp.set_max_current', 'chargers.control', async (ctx, req) => {
@@ -234,6 +254,11 @@ command('ocpp.clear_limit', 'chargers.control', async (ctx, req) => {
   const which = String(req.which ?? 'session');
   if (!payloads[which]) throw new CommandError("which must be 'session', 'max' or 'all'");
   const r = await send(ctx, cpArg(req), 'ClearChargingProfile', payloads[which]);
+  // The session limit also sits on the running session (ocpp.set_limit); clear that one too
+  if (which === 'session') {
+    const t = await send(ctx, r.cp, 'ClearChargingProfile', { id: P.SESSION_TX_PROFILE_ID });
+    if (t.reply.status === 'Accepted') return [`${r.cp} cleared its session limit`, null];
+  }
   return [expect(r, { Accepted: `{cp} cleared its ${names[which]}` }, { Unknown: `had no ${names[which]} to clear` }), null];
 });
 
@@ -447,18 +472,20 @@ command('cpms.server_log', 'chargers.view', async (ctx, req) => {
 // A driver acts only with the card on their account, never one the phone sends.
 
 function requireTag(ctx) {
-  if (!ctx.user.idTag) throw new CommandError('no charging card on your account yet: add the card you tap on the charger in the EV Charging app, Account tab');
+  if (!ctx.user.idTag) throw new CommandError('no charging card on your account yet: add the card that came with your charger in the EV Charging app, Account tab');
   return ctx.user.idTag;
 }
 
+// Works without a card: the homeowner still sees whether the charger is free, busy or offline;
+// only their own session and holds need one (has_card tells the app)
 command('driver.status', 'charge.own', async ctx => {
-  const tag = requireTag(ctx);
+  const tag = ctx.user.idTag || null;
   const held = await reservations(ctx);
   const charge_points = ctx.hub.list([ctx.home.id]).map(p => {
     const s = activeSession(ctx, p.id);
-    const mine = Boolean(s) && s.idTag === tag;
+    const mine = Boolean(tag) && Boolean(s) && s.idTag === tag;
     const res = held.filter(r => r.charge_point === p.id);
-    const myRes = res.find(r => r.id_tag === tag);
+    const myRes = tag ? res.find(r => r.id_tag === tag) : undefined;
     const state = p.connectionState !== 'connected' ? 'offline' : mine ? 'charging_you' : s ? 'busy'
       : p.status === 'fault' ? 'fault' : myRes ? 'reserved_you' : res.length ? 'reserved' : 'available';
     return {
@@ -467,7 +494,7 @@ command('driver.status', 'charge.own', async ctx => {
       reservation: myRes ? { reservation_id: myRes.reservation_id, connector: myRes.connector, expires: myRes.expires } : null,
     };
   });
-  return ['', { charge_points }];
+  return ['', { charge_points, has_card: Boolean(tag) }];
 });
 
 command('driver.start', 'charge.own', async (ctx, req) => {

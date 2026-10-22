@@ -570,7 +570,8 @@ class OcppHub extends EventEmitter {
     }
     if (command.action === 'SetChargingProfile' && ok && !command.auto) {
       const purpose = p.csChargingProfiles?.chargingProfilePurpose;
-      if (purpose) await profilesDb.save(charger.id, purpose, p);
+      // A TxProfile belongs to one transaction, which a reboot ends: not re-sent after boot
+      if (purpose && purpose !== 'TxProfile') await profilesDb.save(charger.id, purpose, p);
     }
     if (command.action === 'ClearChargingProfile' && ok && !command.auto) {
       if (!Object.keys(p).length) return profilesDb.forget(charger.id);
