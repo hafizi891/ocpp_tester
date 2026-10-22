@@ -64,6 +64,12 @@ module.exports = {
     tag:     process.env.HEADSCALE_TAG || 'tag:customer-pi',
   },
 
+  // Web terminal (terminal.js): the account the server signs in as on the Pis, over the VPN
+  terminal: {
+    user:    process.env.PI_SSH_USER || 'pi',
+    port:    num('PI_SSH_PORT', 22),
+  },
+
   // Outgoing email (account details). Empty host = off.
   smtp: {
     host:       process.env.SMTP_HOST || '',

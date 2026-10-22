@@ -5,7 +5,7 @@
 //
 //   /ocpp/<charger-id>   chargers (WebSocket, Basic Auth)
 //   /api/*               REST API (Bearer session token)
-//   /socket.io/          live updates (session token)
+//   /socket.io/          live updates (session token); namespace /terminal: SSH to Pis
 //   /                    dashboard (frontend/dist)
 
 const fs      = require('fs');
@@ -31,6 +31,7 @@ const { SolarManager } = require('./ocpp/solar');
 const { CardSync }     = require('./ocpp/cardSync');
 const { startRemote }  = require('./sites/remote');
 const { attachLive }   = require('./live');
+const terminal = require('./terminal');
 const { wrap, errorHandler } = require('./api/util');
 
 const log = (...a) => console.log(`${new Date().toISOString()} ${a.join(' ')}`);
@@ -74,6 +75,7 @@ const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self
 
 async function main() {
   signing.load(log);
+  terminal.load(log);
   await migrate(log);
   await ensureSettings();
   await ensureAdmin();
@@ -142,6 +144,7 @@ async function main() {
   // destroyUpgrade off: engine.io would otherwise close OCPP upgrades still waiting on authentication
   const io = new Server(server, { serveClient: false, maxHttpBufferSize: 16 * 1024, destroyUpgrade: false });
   const live = attachLive(io, { hub, remote, log });
+  const terminals = terminal.attachTerminal(io, { log });
 
   // ----------------------------------------------------------- OCPP
   const ocppServer = new WebSocketServer({
@@ -197,6 +200,7 @@ async function main() {
     solar.close();
     hub.close();
     live.close();
+    terminals.close();
     io.close();
     remote?.close();
     await pool.end().catch(() => {});

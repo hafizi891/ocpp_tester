@@ -40,6 +40,8 @@ services:
       HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:-}
       HEADSCALE_USER_ID: ${HEADSCALE_USER_ID:-1}
       HEADSCALE_TAG: ${HEADSCALE_TAG:-tag:customer-pi}
+      # Web terminal for super admins: the server SSHes to Pis over the VPN as this account
+      PI_SSH_USER: ${PI_SSH_USER:-pi}
     volumes:
       - cpms_data:/data
     depends_on:

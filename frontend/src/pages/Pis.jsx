@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { api } from '../api';
 import { useLiveEvent, useResource, useTick } from '../hooks';
 import { Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, Loading, useAction } from '../ui';
 import { can } from '../perm';
+// Loaded only when opened: xterm is most of its size, and only super admins use it
+const PiTerminal = lazy(() => import('./PiTerminal'));
 
-// Raspberry Pis: approve new ones into a home, check their health, print labels.
+// Raspberry Pis: approve new ones into a home, check their health, print labels, and (super
+// admins) open a terminal on them over the VPN.
 
 function Approve({ pi, homes, onClose, onDone }) {
   const [homeId, setHomeId] = useState('new');
@@ -61,9 +64,11 @@ export default function Pis({ user }) {
   const [approving, setApproving] = useState(null);
   const [checking, setChecking] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const [terminal, setTerminal] = useState(null);
   const [run, busy] = useAction();
   const admin = can(user, 'pis.approve');
   const maintain = can(user, 'pis.maintain');
+  const shell = can(user, 'pis.terminal');
 
   useLiveEvent('pi', p => pis.setData(d => d && { ...d, devices: d.devices.map(x => (x.serial === p.serial ? { ...x, online: p.online, since: p.since } : x)) }));
 
@@ -107,6 +112,7 @@ export default function Pis({ user }) {
                   <td className="row-actions">
                     {admin && p.status === 'pending' && <button className="btn btn-small btn-primary" onClick={() => setApproving(p)}>Approve</button>}
                     {maintain && p.status === 'approved' && p.online && <button className="btn btn-small" onClick={() => setChecking(p)}>Check health</button>}
+                    {shell && p.status === 'approved' && <button className="btn btn-small" onClick={() => setTerminal(p)}>Terminal</button>}
                     {admin && <button className="btn btn-small btn-ghost" onClick={() => setRemoving(p)}>Remove</button>}
                   </td>
                 </tr>
@@ -117,6 +123,7 @@ export default function Pis({ user }) {
       )}
       {approving && <Approve pi={approving} homes={homes.data} onClose={() => setApproving(null)} onDone={() => { setApproving(null); pis.reload(); homes.reload(); }} />}
       {checking && <Health pi={checking} onClose={() => setChecking(null)} />}
+      {terminal && <Suspense fallback={<Loading what="the terminal" />}><PiTerminal pi={terminal} onClose={() => setTerminal(null)} /></Suspense>}
       <Confirm open={Boolean(removing)} title={`Remove ${removing?.name || removing?.serial}?`} confirmLabel="Remove Pi" danger busy={busy}
         onClose={() => setRemoving(null)}
         onConfirm={async () => { await run(() => api(`/devices/${encodeURIComponent(removing.serial)}`, { method: 'DELETE' }), 'Pi removed'); setRemoving(null); pis.reload(); }}>

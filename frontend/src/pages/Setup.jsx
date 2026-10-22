@@ -54,6 +54,22 @@ export default function Setup({ user }) {
         <pre className="log-payload">{s.backendEnv}</pre>
       </section>
 
+      {s.terminal?.publicKey && (
+        <section className="stack" aria-labelledby="h-terminal">
+          <div className="section-head">
+            <h2 id="h-terminal" className="section-title">Web terminal key</h2>
+            <div className="actions-left">
+              <button className="btn" onClick={() => navigator.clipboard?.writeText(s.terminal.publicKey).then(() => toast('Key copied'), () => toast('Copy failed: select the text instead', 'error'))}>Copy</button>
+            </div>
+          </div>
+          <p className="hint">
+            The Terminal button on the Pis page signs in to each Pi over the VPN as <span className="mono">{s.terminal.user}</span> (PI_SSH_USER) with this key.
+            Add it to <span className="mono">~{s.terminal.user}/.ssh/authorized_keys</span> in the golden image. It is a public key, safe to copy.
+          </p>
+          <pre className="log-payload">{s.terminal.publicKey}</pre>
+        </section>
+      )}
+
       <Confirm open={rotating} title="Make a new registration token?" confirmLabel="Make new token" busy={busy}
         onClose={() => setRotating(false)}
         onConfirm={async () => { const r = await run(() => api('/setup/rotate-register-token', { method: 'POST' }), 'New token made'); setRotating(false); if (r) setup.reload(); }}>

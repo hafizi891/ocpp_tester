@@ -3,7 +3,7 @@
 // Fixed roles and what each may do. Every route and app command checks a permission,
 // never a role name, so changing what a role can do is an edit to this table only.
 //
-//   superadmin  owner / IT: everything
+//   superadmin  owner / IT: everything, and the only role with pis.terminal (a shell on a Pi)
 //   staff       office: run homes day to day, homeowner accounts, approve Pis, start/stop and limits
 //   technician  field: hands-on charger and Pi work, only on the homes assigned to them
 //   viewer      support desk / management: see everything, change nothing

@@ -16,6 +16,8 @@ const { ROLES, ROLE_LABELS, can, canManageRole, piRole } = require('../auth/perm
 const { wrap, intParam, httpError } = require('./util');
 const { labelsHtml } = require('./labels');
 const mail = require('../mail');
+const config = require('../config');
+const terminal = require('../terminal');
 
 const USERNAME = /^[A-Za-z0-9._-]{2,32}$/;
 
@@ -252,6 +254,7 @@ module.exports = function adminRoutes(ctx) {
       mqtt: { url: ctx.mqttPublicUrl || '', state: ctx.remote ? ctx.remote.state() : 'off' },
       mail: mail.status(),
       backendEnv: await backendEnv(),
+      terminal: { publicKey: terminal.publicKey(), user: config.terminal.user },
     });
   }));
 
