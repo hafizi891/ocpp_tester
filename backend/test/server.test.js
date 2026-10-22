@@ -176,15 +176,15 @@ test('a limit saved on one charger is re-sent only to that charger after it rebo
 test('a session limit reaches the session charging now, in amps, and never goes below 6 A per phase', async () => {
   // Below a 3-phase charger's minimum (6 A x 3 x 230 V = 4.14 kW): refused before anything is sent
   simA1.received.length = 0;
-  let r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 4, phases: 3 });
+  let r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', charge_point: 'A1', kw: 4, phases: 3 });
   assert.equal(r.data.ok, false);
   assert.match(r.data.msg, /lowest limit is 4\.2 kW/);
   // 4.1 kW is 5.9 A per phase: still below the minimum
-  assert.equal((await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 4.1, phases: 3 })).data.ok, false);
+  assert.equal((await cmd(admin, homeA, { cmd: 'ocpp.set_limit', charge_point: 'A1', kw: 4.1, phases: 3 })).data.ok, false);
   assert.equal(simA1.received.filter(x => x.action === 'SetChargingProfile').length, 0);
 
   // No session: only the limit for new sessions
-  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 6.9, phases: 3 });
+  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', charge_point: 'A1', kw: 6.9, phases: 3 });
   assert.equal(r.data.ok, true, r.data.msg);
   assert.match(r.data.msg, /6\.9 kW \(10 A per phase, 3-phase\)\. It applies from the next charging session/);
   let sent = simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
@@ -192,12 +192,12 @@ test('a session limit reaches the session charging now, in amps, and never goes 
 
   // While charging: also a TxProfile for that transaction
   simA1.received.length = 0;
-  const start = await cmd(driverA, homeA, { cmd: 'driver.start' });
+  const start = await cmd(driverA, homeA, { cmd: 'driver.start', charge_point: 'A1' });
   assert.equal(start.data.ok, true, start.data.msg);
-  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'charging_you');
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'charging_you');
   const tx = simA1.transactionId;
   assert.ok(tx, 'the charger started a transaction');
-  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', kw: 6.9, phases: 3 });
+  r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', charge_point: 'A1', kw: 6.9, phases: 3 });
   assert.equal(r.data.ok, true, r.data.msg);
   assert.match(r.data.msg, /session charging now is limited too/);
   sent = simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
@@ -208,10 +208,10 @@ test('a session limit reaches the session charging now, in amps, and never goes 
 
   // Clearing removes both
   simA1.received.length = 0;
-  r = await cmd(admin, homeA, { cmd: 'ocpp.clear_limit' });
+  r = await cmd(admin, homeA, { cmd: 'ocpp.clear_limit', charge_point: 'A1' });
   assert.equal(r.data.ok, true, r.data.msg);
   assert.deepEqual(simA1.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id), [10, 11]);
-  await cmd(driverA, homeA, { cmd: 'driver.stop' });
+  await cmd(driverA, homeA, { cmd: 'driver.stop', charge_point: 'A1' });
 });
 
 test('commands to an offline charger are refused, not queued', async () => {
@@ -517,9 +517,9 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
 });
 
 test('solar reaches the session charging now, in amps, and pauses under 6 A per phase', async () => {
-  const start = await cmd(driverA, homeA, { cmd: 'driver.start' });
+  const start = await cmd(driverA, homeA, { cmd: 'driver.start', charge_point: 'A1' });
   assert.equal(start.data.ok, true, start.data.msg);
-  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'charging_you');
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'charging_you');
   const tx = simA1.transactionId;
   const profiles = () => simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
 
@@ -547,8 +547,8 @@ test('solar reaches the session charging now, in amps, and pauses under 6 A per 
   await srv.api('POST', `/api/homes/${homeA.id}/solar/clear`, undefined, admin);
   await until(() => simA1.received.filter(x => x.action === 'ClearChargingProfile').length === 2);
   assert.deepEqual(simA1.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id).sort(), [20, 21]);
-  await cmd(driverA, homeA, { cmd: 'driver.stop' });
-  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'available');
+  await cmd(driverA, homeA, { cmd: 'driver.stop', charge_point: 'A1' });
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'available');
 });
 
 test('the live meter keeps the last reading, per phase', async () => {
