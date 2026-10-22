@@ -15,6 +15,7 @@ const reservationsDb = require('../db/reservations');
 const ocppDb         = require('../db/ocpp');
 const { audit }      = require('../db/misc');
 const P              = require('../ocpp/profiles');
+const L              = require('../ocpp/limits');
 const { FIELDS: SOLAR_FIELDS } = require('../ocpp/solar');
 const { can, piRole } = require('../auth/permissions');
 
@@ -227,18 +228,26 @@ command('ocpp.set_limit', 'chargers.control', async (ctx, req) => {
       + 'set at least that, or stop charging instead');
   }
   const amps = P.ampsFor(kw, phases);
-  const r = await send(ctx, point.id, 'SetChargingProfile', P.limitPayload(kw, phases));
-  expect(r, { Accepted: '' }, PROFILE_FAIL);
-  let now = ' It applies from the next charging session.';
-  const s = activeSession(ctx, point.id);
-  if (s) {
-    const t = await send(ctx, point.id, 'SetChargingProfile', P.sessionLimitPayload(kw, phases, s.transactionId, s.connectorId || 1));
-    now = t.reply.status === 'Accepted'
-      ? ' The session charging now is limited too, within a few seconds.'
-      : ` The session charging now refused it (${t.reply.status || 'no answer'}), so it applies from the next session.`;
-  }
-  return [`${point.id} now limits charging to ${kw} kW (${amps} A per phase, ${phases}-phase).${now}`, { kw, amps, phases, session: Boolean(s) }];
+  const { running } = await sendLimit(ctx, point.id, P.limitPayload(kw, phases));
+  return [`${point.id} now limits charging to ${kw} kW (${amps} A per phase, ${phases}-phase).${L.runningText(running)}`,
+    { kw, amps, phases, session: running }];
 });
+
+// A limit for new sessions and for the session charging now (ocpp/limits.js), as a command answer
+async function sendLimit(ctx, chargerId, payload) {
+  const point = find(ctx, chargerId);
+  if (point.connectionState !== 'connected') {
+    throw new CommandError(`${point.id} is offline, so nothing was sent (it would otherwise run whenever the charger reconnects)`);
+  }
+  let result;
+  try {
+    result = await L.applyLimit(ctx.hub, point.id, payload, { requestedBy: ctx.user.username });
+  } catch (err) {
+    throw new CommandError(err.message);
+  }
+  expect({ cp: point.id, reply: { status: result.status } }, { Accepted: '' }, PROFILE_FAIL);
+  return result;
+}
 
 command('ocpp.set_max_current', 'chargers.control', async (ctx, req) => {
   const amps = numArg(req, 'amps'), phases = intArg(req, 'phases', 3);
@@ -435,8 +444,11 @@ command('cpms.car_profile_delete', 'profiles.manage', async (ctx, req) => {
 command('cpms.car_profile_apply', 'profiles.apply', async (ctx, req) => {
   const profile = await profilesDb.getCar(Number(req.id));
   if (!profile || profile.homeId !== ctx.home.id) throw new CommandError(`unknown car profile ${req.id}`);
-  const r = await send(ctx, cpArg(req), 'SetChargingProfile', P.carProfilePayload(profile, ctx.home.timezone));
-  return [expect(r, { Accepted: `{cp} now uses car profile "${profile.name}" (${profile.maxKw} kW)` }, PROFILE_FAIL), null];
+  const problem = P.carProfileProblem(profile);
+  if (problem) throw new CommandError(problem);
+  const point = find(ctx, cpArg(req));
+  const { running } = await sendLimit(ctx, point.id, P.carProfilePayload(profile, ctx.home.timezone));
+  return [`${point.id} now uses car profile "${profile.name}" (${profile.maxKw} kW).${L.runningText(running)}`, { session: running }];
 });
 
 command('cpms.solar', 'chargers.view', async ctx => ['', ctx.solar.get(ctx.home.id)]);

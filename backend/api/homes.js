@@ -14,6 +14,7 @@ const users      = require('../db/users');
 const ocppDb     = require('../db/ocpp');
 const { audit }  = require('../db/misc');
 const P          = require('../ocpp/profiles');
+const { applyLimit } = require('../ocpp/limits');
 const { hashPassword, newPassword } = require('../auth/crypto');
 const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson } = require('../auth/access');
 const { wrap, intParam, optionalString, httpError } = require('./util');
@@ -392,9 +393,12 @@ module.exports = function homeRoutes(ctx) {
     if (!chargerId) throw httpError(400, 'chargerId is required when the home has more than one charger');
     const c = list.find(x => x.id === chargerId);
     if (!c) throw httpError(404, 'charger not found in this home');
-    const result = await hub.request(c.id, 'SetChargingProfile', P.carProfilePayload(p, home.timezone), { requestedBy: req.user.username });
+    const problem = P.carProfileProblem(p);
+    if (problem) throw httpError(400, problem);
+    // For new sessions and for the session charging now (ocpp/limits.js)
+    const result = await applyLimit(hub, c.id, P.carProfilePayload(p, home.timezone), { requestedBy: req.user.username });
     await audit(req.user.username, 'car_profile.applied', { name: p.name, charger: c.id }, home.id);
-    res.json(result);
+    res.json({ reply: { status: result.status }, running: result.running });
   }));
 
   // ------------------------------------------------------------- solar

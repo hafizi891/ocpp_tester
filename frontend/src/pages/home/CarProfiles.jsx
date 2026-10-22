@@ -82,12 +82,15 @@ export default function CarProfiles({ home, user }) {
   const [target, setTarget] = useState({});
   const [run, busy] = useAction();
   const admin = can(user, 'profiles.manage');      // add, edit, remove
-  const canApply = can(user, 'chargers.control');  // send a profile to a charger
+  const canApply = can(user, 'profiles.apply');    // send a profile to a charger
 
+  // The server also limits the session charging now (r.running: 'limited', 'none' or 'refused: ...')
+  const nowText = r => (r.running === 'limited' ? ', also for the session charging now'
+    : r.running?.startsWith('refused') ? '; the session charging now refused it, so it applies from the next session' : '');
   const apply = p => {
     const chargerId = target[p.id] || chargers.data?.[0]?.id;
     return run(() => api(`/homes/${home.id}/car-profiles/${p.id}/apply`, { method: 'POST', body: { chargerId } }),
-      r => (r.reply?.status === 'Accepted' ? `${chargerId} now uses "${p.name}"` : `${chargerId} answered ${r.reply?.status || 'without a status'}`));
+      r => (r.reply?.status === 'Accepted' ? `${chargerId} now uses "${p.name}"${nowText(r)}` : `${chargerId} answered ${r.reply?.status || 'without a status'}`));
   };
 
   async function remove() {

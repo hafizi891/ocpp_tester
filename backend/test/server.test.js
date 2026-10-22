@@ -494,7 +494,17 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
   simA1.received.length = 0;
   r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_apply', id: car.id, charge_point: 'A1' });
   assert.equal(r.data.ok, true, r.data.msg);
-  assert.ok(simA1.received.some(x => x.action === 'SetChargingProfile'));
+  // In amps for the car's phases: 7.4 kW single-phase = 32.2 A
+  const sent = simA1.received.find(x => x.action === 'SetChargingProfile').payload.csChargingProfiles;
+  assert.deepEqual(sent.chargingSchedule.chargingSchedulePeriod, [{ startPeriod: 0, limit: 32.2, numberPhases: 1 }]);
+  assert.equal(sent.chargingSchedule.chargingRateUnit, 'A');
+
+  // A profile under 6 A per phase is refused, not sent to be ignored
+  r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Tiny', maxKw: 1.2, phases: 1 } });
+  const tiny = (await cmd(driverA, homeA, { cmd: 'cpms.car_profiles' })).data.data.profiles.find(p => p.name === 'Tiny');
+  r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_apply', id: tiny.id, charge_point: 'A1' });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.msg, /at least.*1\.4 kW|1\.4 kW/);
 
   // Another home's homeowner can neither see nor use it
   r = await cmd(driverB, homeB, { cmd: 'cpms.car_profiles' });
@@ -504,6 +514,41 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
   // Read-only staff still cannot change them
   r = await cmd(reader, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Nope', maxKw: 3 } });
   assert.notEqual(r.data.ok, true);
+});
+
+test('solar reaches the session charging now, in amps, and pauses under 6 A per phase', async () => {
+  const start = await cmd(driverA, homeA, { cmd: 'driver.start' });
+  assert.equal(start.data.ok, true, start.data.msg);
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'charging_you');
+  const tx = simA1.transactionId;
+  const profiles = () => simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
+
+  simA1.received.length = 0;
+  assert.equal((await srv.api('POST', `/api/homes/${homeA.id}/solar`, { enabled: true, mode: 'manual', houseKw: 0 }, admin)).status, 200);
+  await srv.api('POST', `/api/homes/${homeA.id}/solar/manual`, { kw: 20 }, admin);
+  await until(() => profiles().some(c => c.chargingProfileId === 21));
+  const later = profiles().find(c => c.chargingProfileId === 20), now = profiles().find(c => c.chargingProfileId === 21);
+  assert.equal(later.chargingProfilePurpose, 'TxDefaultProfile');
+  assert.equal(later.chargingSchedule.chargingRateUnit, 'A');
+  assert.ok(later.chargingSchedule.chargingSchedulePeriod[0].limit >= 6);
+  assert.equal(now.chargingProfilePurpose, 'TxProfile');
+  assert.equal(now.transactionId, tx);
+  assert.equal(now.stackLevel, 1, 'solar still wins over the session limit');
+  assert.deepEqual(now.chargingSchedule, later.chargingSchedule);
+
+  // Too little sun for 6 A per phase: pause, not a limit the charger would ignore
+  simA1.received.length = 0;
+  await srv.api('POST', `/api/homes/${homeA.id}/solar/manual`, { kw: 1 }, admin);
+  await until(() => profiles().some(c => c.chargingProfileId === 21));
+  assert.deepEqual(profiles().map(c => c.chargingSchedule.chargingSchedulePeriod[0].limit), [0, 0]);
+
+  // Turning solar off clears both
+  simA1.received.length = 0;
+  await srv.api('POST', `/api/homes/${homeA.id}/solar/clear`, undefined, admin);
+  await until(() => simA1.received.filter(x => x.action === 'ClearChargingProfile').length === 2);
+  assert.deepEqual(simA1.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id).sort(), [20, 21]);
+  await cmd(driverA, homeA, { cmd: 'driver.stop' });
+  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points[0].state === 'available');
 });
 
 test('the live meter keeps the last reading, per phase', async () => {

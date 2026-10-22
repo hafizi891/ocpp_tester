@@ -1,9 +1,10 @@
 'use strict';
 
 // SetChargingProfile payloads. Profile slots (same as the installer app and older dashboard):
-//   TxDefaultProfile      id 10, stack 0, A  session limit for new sessions (car profiles: W)
-//   TxProfile             id 11, stack 0, A  the same limit for the session running now
-//   TxDefaultProfile      id 20, stack 1, W  solar limit (higher stack level wins while it is set)
+//   TxDefaultProfile      id 10, stack 0, A  session limit / car profile, for new sessions
+//   TxProfile             id 11, stack 0, A  the same, for the session running now
+//   TxDefaultProfile      id 20, stack 1, A  solar limit (higher stack level wins while it is set)
+//   TxProfile             id 21, stack 1, A  the same, for the session running now
 //   ChargePointMaxProfile id 1,  stack 0, A  hard maximum for the charger
 //
 // The session limit is sent in amps per phase: tested on a real charger (2026-10-22), a W limit
@@ -13,6 +14,7 @@
 const SESSION_PROFILE_ID    = 10;
 const SESSION_TX_PROFILE_ID = 11;
 const SOLAR_PROFILE_ID      = 20;
+const SOLAR_TX_PROFILE_ID   = 21;
 const MAX_PROFILE_ID        = 1;
 
 // Per phase, for kW <-> A. IEC 61851: a charger cannot offer less than 6 A, and below that it
@@ -49,11 +51,19 @@ function txProfile(id, stackLevel, extra) {
   return { connectorId: 1, csChargingProfiles: { chargingProfileId: id, stackLevel, chargingProfilePurpose: 'TxDefaultProfile', ...extra } };
 }
 
+// Why a car profile cannot be applied (its kW is under 6 A per phase for the car), or null
+function carProfileProblem(profile) {
+  const phases = profile.phases || 3;
+  if (ampsFor(profile.maxKw, phases) >= MIN_AMPS) return null;
+  return `car profile "${profile.name}" is ${profile.maxKw} kW, below the lowest a ${phases}-phase car can charge `
+    + `(${minKw(phases)} kW, ${MIN_AMPS} A per phase); raise it to at least that`;
+}
+
+// In amps per phase, for the car's own phases (a 1-phase car draws one phase on any charger)
 function carProfilePayload(profile, timeZone = 'UTC') {
-  const limit  = Math.round(profile.maxKw * 1000);
   const phases = profile.phases || 3;
   const sched  = profile.schedule || { type: 'always' };
-  const on     = { limit, numberPhases: phases };
+  const on     = { limit: ampsFor(profile.maxKw, phases), numberPhases: phases };
 
   if (sched.type === 'daily') {
     const start = timeToSec(sched.start), end = timeToSec(sched.end);
@@ -63,16 +73,29 @@ function carProfilePayload(profile, timeZone = 'UTC') {
       : [{ startPeriod: 0, limit: 0 }, { startPeriod: start, ...on }, { startPeriod: end, limit: 0 }];
     return txProfile(SESSION_PROFILE_ID, 0, {
       chargingProfileKind: 'Recurring', recurrencyKind: 'Daily',
-      chargingSchedule: { startSchedule: localMidnightIso(timeZone), chargingRateUnit: 'W', chargingSchedulePeriod: periods },
+      chargingSchedule: { startSchedule: localMidnightIso(timeZone), chargingRateUnit: 'A', chargingSchedulePeriod: periods },
     });
   }
   if (sched.type === 'once') {
     return txProfile(SESSION_PROFILE_ID, 0, {
       chargingProfileKind: 'Absolute', validFrom: sched.from, validTo: sched.to,
-      chargingSchedule: { startSchedule: sched.from, chargingRateUnit: 'W', chargingSchedulePeriod: [{ startPeriod: 0, ...on }] },
+      chargingSchedule: { startSchedule: sched.from, chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, ...on }] },
     });
   }
   return limitPayload(profile.maxKw, phases);
+}
+
+// The same limit for the session running now: a TxDefaultProfile only reaches sessions that start
+// after it, so each one also goes out as a TxProfile for that transaction (session 10 -> 11,
+// solar 20 -> 21), same schedule and stack level, so solar still wins over the session limit.
+const TX_SLOT = { [SESSION_PROFILE_ID]: SESSION_TX_PROFILE_ID, [SOLAR_PROFILE_ID]: SOLAR_TX_PROFILE_ID };
+
+function forSession(payload, transactionId, connectorId = 1) {
+  const cp = payload.csChargingProfiles;
+  return {
+    connectorId,
+    csChargingProfiles: { ...cp, chargingProfileId: TX_SLOT[cp.chargingProfileId], transactionId, chargingProfilePurpose: 'TxProfile' },
+  };
 }
 
 // New sessions: the limit in amps per phase
@@ -83,22 +106,18 @@ function limitPayload(kw, phases = 3) {
   });
 }
 
-// The session running now (a TxDefaultProfile does not reach it): same limit, for that transaction
+// The session running now: same limit, for that transaction
 function sessionLimitPayload(kw, phases, transactionId, connectorId = 1) {
-  return {
-    connectorId,
-    csChargingProfiles: {
-      chargingProfileId: SESSION_TX_PROFILE_ID, transactionId, stackLevel: 0,
-      chargingProfilePurpose: 'TxProfile', chargingProfileKind: 'Relative',
-      chargingSchedule: { chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: ampsFor(kw, phases), numberPhases: phases }] },
-    },
-  };
+  return forSession(limitPayload(kw, phases), transactionId, connectorId);
 }
 
-function solarPayload(kw) {
+// Solar surplus for one charger, in amps per phase. Under the 6 A a charger can run at, the limit
+// is 0 (charging pauses until there is enough sun) rather than a value the charger would ignore.
+function solarPayload(kw, phases = 3) {
+  const amps = ampsFor(Math.max(0, kw), phases);
   return txProfile(SOLAR_PROFILE_ID, 1, {
     chargingProfileKind: 'Relative',
-    chargingSchedule: { chargingRateUnit: 'W', chargingSchedulePeriod: [{ startPeriod: 0, limit: Math.max(0, Math.round(kw * 1000)) }] },
+    chargingSchedule: { chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: amps >= MIN_AMPS ? amps : 0, numberPhases: phases }] },
   });
 }
 
@@ -114,7 +133,7 @@ function maxCurrentPayload(amps, phases = 3) {
 }
 
 module.exports = {
-  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, SOLAR_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS,
-  carProfilePayload, limitPayload, sessionLimitPayload, solarPayload, maxCurrentPayload, localMidnightIso,
-  ampsFor, minKw, phasesFromMeter,
+  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS,
+  carProfilePayload, carProfileProblem, limitPayload, sessionLimitPayload, forSession, solarPayload, maxCurrentPayload,
+  localMidnightIso, ampsFor, minKw, phasesFromMeter,
 };

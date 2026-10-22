@@ -1,13 +1,15 @@
 'use strict';
 
 // Solar charging, one controller per home. The available power (solar minus house load)
-// is split across the home's connected chargers as a TxDefaultProfile in its own slot
-// (id 20, stack level 1), so it never overwrites the user's session limit or maximum.
+// is split across the home's connected chargers, in amps per phase, in its own slots (id 20 for
+// new sessions, id 21 for the session charging now; stack level 1), so it never overwrites the
+// user's session limit or maximum. Under 6 A per phase a charger pauses (limit 0).
 
 const dns   = require('dns').promises;
 const net   = require('net');
 const profilesDb = require('../db/profiles');
-const { solarPayload, SOLAR_PROFILE_ID } = require('./profiles');
+const { solarPayload, phasesFromMeter, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID } = require('./profiles');
+const { pushLimit } = require('./limits');
 const { httpError } = require('../auth/crypto');
 
 const DEFAULTS = {
@@ -120,7 +122,9 @@ class SolarManager {
     if (!online.length) return;
     const share = availableKw / online.length;
     for (const c of online) {
-      this.hub.send(c.id, 'SetChargingProfile', solarPayload(Math.min(share, c.maxKw)), { requestedBy: 'solar', auto: true });
+      // The phases the charger is using, from its last meter reading; 3 until it has shown them
+      const phases = phasesFromMeter(this.hub.get(c.id)?.meter) || 3;
+      pushLimit(this.hub, c.id, solarPayload(Math.min(share, c.maxKw), phases), { requestedBy: 'solar' });
     }
   }
 
@@ -129,6 +133,7 @@ class SolarManager {
     h.status = { ...h.status, solarKw: 0, availableKw: 0 };
     for (const c of this.hub.list([homeId]).filter(x => x.connectionState === 'connected')) {
       this.hub.send(c.id, 'ClearChargingProfile', { id: SOLAR_PROFILE_ID }, { requestedBy: 'solar', auto: true });
+      this.hub.send(c.id, 'ClearChargingProfile', { id: SOLAR_TX_PROFILE_ID }, { requestedBy: 'solar', auto: true });
     }
   }
 
