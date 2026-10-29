@@ -3,12 +3,13 @@
 // Solar charging, one controller per home. The available power (solar minus house load)
 // is split across the home's connected chargers, in amps per phase, in its own slots (id 20 for
 // new sessions, id 21 for the session charging now; stack level 1), so it never overwrites the
-// user's session limit or maximum. Under 6 A per phase a charger pauses (limit 0).
+// user's session limit or maximum. Under 6 A per phase a charger pauses (limit 0). Each limit
+// expires (SOLAR_TTL_S), so the last one is sent again every REFRESH_S, in both modes.
 
 const dns   = require('dns').promises;
 const net   = require('net');
 const profilesDb = require('../db/profiles');
-const { solarPayload, phasesFromMeter, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID } = require('./profiles');
+const { solarPayload, phasesFromMeter, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID, SOLAR_TTL_S } = require('./profiles');
 const { pushLimit } = require('./limits');
 const { httpError } = require('../auth/crypto');
 
@@ -16,6 +17,7 @@ const DEFAULTS = {
   mode: 'manual', manualKw: 0, autoUrl: '', autoField: 'power', autoUnit: 'W', autoInterval: 60, houseKw: 0, enabled: false,
 };
 const FIELDS = Object.keys(DEFAULTS);
+const REFRESH_S = SOLAR_TTL_S / 3;   // two missed refreshes still leave the limit in force
 
 class SolarManager {
   constructor(hub, log = console.log) {
@@ -83,6 +85,10 @@ class SolarManager {
     const h = this._home(homeId);
     this._stop(homeId);
     if (!h.cfg.enabled) return;
+    h.refresh = setInterval(() => {
+      if (h.status.lastUpdate) this._push(homeId, h.status.availableKw);
+    }, REFRESH_S * 1000);
+    h.refresh.unref?.();
     if (h.cfg.mode === 'manual') return this._apply(homeId, h.cfg.manualKw);
     if (!h.cfg.autoUrl) return;
     h.status.polling = true;
@@ -94,7 +100,8 @@ class SolarManager {
   _stop(homeId) {
     const h = this._home(homeId);
     if (h.timer) clearInterval(h.timer);
-    h.timer = null;
+    if (h.refresh) clearInterval(h.refresh);
+    h.timer = h.refresh = null;
     h.status.polling = false;
   }
 

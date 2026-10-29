@@ -536,6 +536,10 @@ test('solar reaches the session charging now, in amps, and pauses under 6 A per 
   assert.equal(now.transactionId, tx);
   assert.equal(now.stackLevel, 1, 'solar still wins over the session limit');
   assert.deepEqual(now.chargingSchedule, later.chargingSchedule);
+  // It expires, so a charger paused for lack of sun does not stay paused if SolGrid goes quiet
+  assert.equal(now.chargingProfileKind, 'Absolute');
+  assert.equal(now.chargingSchedule.duration, 15 * 60);
+  assert.ok(Math.abs(Date.parse(now.chargingSchedule.startSchedule) - Date.now()) < 60_000);
 
   // Too little sun for 6 A per phase: pause, not a limit the charger would ignore
   simA1.received.length = 0;

@@ -113,11 +113,19 @@ function sessionLimitPayload(kw, phases, transactionId, connectorId = 1) {
 
 // Solar surplus for one charger, in amps per phase. Under the 6 A a charger can run at, the limit
 // is 0 (charging pauses until there is enough sun) rather than a value the charger would ignore.
-function solarPayload(kw, phases = 3) {
+// It ends SOLAR_TTL_S after it was sent, and solar.js sends it again well before that: if SolGrid
+// goes quiet, a charger paused for lack of sun goes back to its own limit instead of staying
+// paused until the server returns.
+const SOLAR_TTL_S = 15 * 60;
+
+function solarPayload(kw, phases = 3, now = new Date()) {
   const amps = ampsFor(Math.max(0, kw), phases);
   return txProfile(SOLAR_PROFILE_ID, 1, {
-    chargingProfileKind: 'Relative',
-    chargingSchedule: { chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: amps >= MIN_AMPS ? amps : 0, numberPhases: phases }] },
+    chargingProfileKind: 'Absolute',
+    chargingSchedule: {
+      startSchedule: now.toISOString(), duration: SOLAR_TTL_S, chargingRateUnit: 'A',
+      chargingSchedulePeriod: [{ startPeriod: 0, limit: amps >= MIN_AMPS ? amps : 0, numberPhases: phases }],
+    },
   });
 }
 
@@ -133,7 +141,7 @@ function maxCurrentPayload(amps, phases = 3) {
 }
 
 module.exports = {
-  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS,
+  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS, SOLAR_TTL_S,
   carProfilePayload, carProfileProblem, limitPayload, sessionLimitPayload, forSession, solarPayload, maxCurrentPayload,
   localMidnightIso, ampsFor, minKw, phasesFromMeter,
 };
