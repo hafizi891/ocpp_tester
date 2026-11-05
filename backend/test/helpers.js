@@ -21,7 +21,12 @@ async function startServer(extraEnv = {}) {
   await admin.query(`CREATE DATABASE ${dbName}`);
   await admin.end();
 
-  const port = 4000 + Math.floor(Math.random() * 2000);
+  // A port the OS says is free right now. A random pick could collide with another test file's
+  // server running in parallel, which made whole files fail now and then.
+  const port = await new Promise((resolve, reject) => {
+    const probe = net.createServer().once('error', reject);
+    probe.listen(0, '127.0.0.1', () => { const p = probe.address().port; probe.close(() => resolve(p)); });
+  });
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cpms-test-'));
   const dbUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`);
   const env = {
