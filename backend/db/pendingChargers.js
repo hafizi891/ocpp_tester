@@ -25,6 +25,11 @@ async function countWaiting() {
   return rows[0].n;
 }
 
+async function countWaitingFrom(remoteAddress) {
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM pending_chargers WHERE status = 'waiting' AND remote_address = $1", [remoteAddress]);
+  return rows[0].n;
+}
+
 // A connection from this ID: new row, or last_seen / address updated
 async function seen(id, { passwordHash, remoteAddress }) {
   await pool.query(
@@ -57,4 +62,4 @@ async function prune() {
   await pool.query("DELETE FROM pending_chargers WHERE status = 'waiting' AND last_seen < now() - interval '30 days'");
 }
 
-module.exports = { get, listWaiting, countWaiting, seen, markConflict, saveBoot, setStatus, remove, prune };
+module.exports = { get, listWaiting, countWaiting, countWaitingFrom, seen, markConflict, saveBoot, setStatus, remove, prune };

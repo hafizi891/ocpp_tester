@@ -30,6 +30,9 @@ const DEFAULTS = {
 const FIELDS = Object.keys(DEFAULTS);
 const WINDOW_MS = 5 * 60_000;
 const KEEP_MS = 60 * 60_000;     // history kept for the cushion and the time-matched subtraction
+const READING_GAP_MS = 10_000;        // readings closer than this replace each other
+const MAX_READINGS = 400;             // an hour at a reading every 10 s, with room to spare
+const READING_TICK_GAP_MS = 5_000;    // a reading triggers a round at most this often
 const UP_STEP_KW = 1;
 const DEADBAND_KW = 0.2;
 const FLOOR_PROFILE_ID = 30;     // stack 1, no expiry: the safe floor
@@ -198,17 +201,31 @@ class LoadManager {
     const h = this._home(homeId);
     this._sampleCars(homeId);
     const building = kw - kwAt(h.cars, at);
-    h.readings.push({ at, kw: building, totalKw: kw });
+    // Bounded however fast readings arrive (a leaked meter key must not be able to fill memory or
+    // keep the server busy): one reading per READING_GAP_MS replaces the other, and at most
+    // MAX_READINGS are kept
+    const near = h.readings.findIndex(r => Math.abs(r.at - at) < READING_GAP_MS);
+    if (near >= 0) h.readings[near] = { at, kw: building, totalKw: kw };
+    else h.readings.push({ at, kw: building, totalKw: kw });
     h.readings.sort((a, b) => a.at - b.at);
+    if (h.readings.length > MAX_READINGS) h.readings.splice(0, h.readings.length - MAX_READINGS);
     this._prune(h);
-    this.tick(homeId);
+    // A reading acts at once (a jump in the building load cuts the cars straight away), but at most
+    // every READING_TICK_GAP_MS; the regular round takes any later one
+    if (!h.readingTickAt || Date.now() - h.readingTickAt >= READING_TICK_GAP_MS) {
+      h.readingTickAt = Date.now();
+      this.tick(homeId);
+    }
     return this.get(homeId);
   }
 
   _sampleCars(homeId) {
     const h = this._home(homeId);
     const kw = this.hub.list([homeId]).reduce((t, c) => t + (c.connectionState === 'connected' ? Number(c.kw) || 0 : 0), 0);
-    h.cars.push({ at: Date.now(), kw });
+    // At most one sample a second: a burst of readings updates the last one instead of piling up
+    const last = h.cars[h.cars.length - 1];
+    if (last && Date.now() - last.at < 1000) last.kw = kw;
+    else h.cars.push({ at: Date.now(), kw });
     this._prune(h);
   }
 

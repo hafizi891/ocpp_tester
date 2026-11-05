@@ -68,11 +68,28 @@ test('no password: cannot be approved until the charger has one; a second passwo
   assert.match(r.data.error, /no password/);
   await sim.close();
 
+  // The first password is kept. Another password, or none, is refused and flags the ID, which
+  // then cannot be approved: someone else may be using it
   const first = await held('TWOPW', 'first-password');
   await first.sim.close();
-  const second = await held('TWOPW', 'other-password');
+  const connect = password => new SimCharger({ url: srv.ocppUrl, id: 'TWOPW', password }).connect({ boot: false }).then(s => s.close().then(() => 200), e => e.status);
+  assert.equal(await connect('other-password'), 404);
+  assert.equal(await connect(undefined), 404);
   assert.equal((await waiting()).find(p => p.id === 'TWOPW').passwordConflict, true);
-  await second.sim.close();
+  assert.equal(await connect('first-password'), 200, 'the first password still gets in');
+  const r2 = await srv.api('POST', '/api/pending-chargers/TWOPW/approve', { homeId: home.id }, admin);
+  assert.equal(r2.status, 409);
+  assert.match(r2.data.error, /different passwords/);
+});
+
+test('a charger added by hand clears its waiting entry, so an old password cannot be approved later', async () => {
+  const { sim } = await held('LATE1', 'someone-elses-pw');
+  await sim.close();
+  const made = await srv.api('POST', '/api/chargers', { id: 'LATE1', homeId: home.id }, admin);
+  assert.equal(made.status, 201);
+  assert.ok(!(await waiting()).some(p => p.id === 'LATE1'));
+  assert.equal((await srv.api('DELETE', '/api/chargers/LATE1', undefined, admin)).status, 200);
+  assert.equal((await srv.api('POST', '/api/pending-chargers/LATE1/approve', { homeId: home.id }, admin)).status, 404);
 });
 
 test('safety maximum: every boot and every Max kW change sends it in amps; a manual maximum cannot exceed it', async () => {
@@ -100,6 +117,15 @@ test('safety maximum: every boot and every Max kW change sends it in amps; a man
   assert.equal(over.data.ok, false);
   assert.match(over.data.msg, /at most 11 kW/);
   assert.equal((await cmd({ cmd: 'ocpp.set_max_current', amps: 10, phases: 3 })).data.ok, true);
+  // The charger's own phases count, not the caller's: phases 1 cannot slip a high current past the check
+  const onePhase = await cmd({ cmd: 'ocpp.set_max_current', amps: 47, phases: 1 });
+  assert.equal(onePhase.data.ok, false);
+  assert.match(onePhase.data.msg, /3-phase/);
+  // Clearing the maximum puts the safety maximum straight back
+  sim.received.length = 0;
+  assert.equal((await cmd({ cmd: 'ocpp.clear_limit', which: 'max' })).data.ok, true);
+  p = await maxSent();
+  assert.deepEqual(p.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0], { startPeriod: 0, limit: 15.9, numberPhases: 3 });
   await sim.close();
 });
 

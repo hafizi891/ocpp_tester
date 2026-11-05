@@ -22,7 +22,7 @@ const tagsDb       = require('../db/tags');
 const usersDb      = require('../db/users');
 const reservationsDb = require('../db/reservations');
 const profilesDb   = require('../db/profiles');
-const { checkPassword, httpError } = require('../auth/crypto');
+const { checkPasswordAsync, clientIp, httpError } = require('../auth/crypto');
 
 // A charger that never answers must not block its queue for long
 const INFLIGHT_TIMEOUT_MS = (config.commandReplyTimeoutS + 5) * 1000;
@@ -121,7 +121,7 @@ class OcppHub extends EventEmitter {
     const pass = sep >= 0 ? decoded.slice(sep + 1) : '';
     const hash = await chargersDb.passwordHash(id);
     // OCPP 1.6 Security Profile: the username is the charge point identity
-    if (user !== id || !hash || !checkPassword(pass, hash)) throw httpError(401, 'wrong charge point credentials');
+    if (user !== id || !hash || !(await checkPasswordAsync(pass, hash))) throw httpError(401, 'wrong charge point credentials');
     return charger;
   }
 
@@ -133,7 +133,7 @@ class OcppHub extends EventEmitter {
     Object.assign(charger, {
       ws, connectionState: 'connected', lastSeen: new Date().toISOString(), lastMessage: 'WebSocketConnect',
       protocol: ws.protocol || 'ocpp1.6',
-      remoteAddress: request.headers['x-forwarded-for']?.split(',')[0].trim() || request.socket.remoteAddress,
+      remoteAddress: clientIp(request),
     });
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
@@ -581,7 +581,16 @@ class OcppHub extends EventEmitter {
   }
 
   async _restoreProfiles(charger) {
+    const safeAmps = ampsFor(charger.maxKw, charger.phases || 3);
     for (const { purpose, payload } of await profilesDb.saved(charger.id)) {
+      // A saved maximum above the safety maximum (set before Max kW was lowered, or sent as a raw
+      // command) would undo it at every boot: not re-sent
+      const periods = payload?.csChargingProfiles?.chargingSchedule?.chargingSchedulePeriod || [];
+      const unit = payload?.csChargingProfiles?.chargingSchedule?.chargingRateUnit;
+      if (purpose === 'ChargePointMaxProfile' && periods.some(p => (unit === 'W' ? p.limit / (230 * (p.numberPhases || charger.phases || 3)) : p.limit) > safeAmps + 0.05)) {
+        this.log(`${charger.id}: saved maximum is above its Max kW, not re-sent`);
+        continue;
+      }
       this.send(charger.id, 'SetChargingProfile', payload, { requestedBy: 'boot-restore', auto: true });
       this.log(`${charger.id}: re-sent saved ${purpose} after boot`);
     }

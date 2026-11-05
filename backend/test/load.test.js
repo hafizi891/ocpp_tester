@@ -145,9 +145,9 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     assert.equal(amps(lastLimit()), 8.7);
     assert.equal((await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.status.mode, 'no reading');
 
-    // Meter 15 kW in total, now: the building is 15 - 7 (the car) = 8; 20 - 8 - 2 = 10 kW spare.
+    // Meter 15 kW in total, a minute ago: the building is 15 - 7 (the car) = 8; 20 - 8 - 2 = 10 kW spare.
     // The rise from 6 kW comes 1 kW a round
-    const r = await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 15, minutesAgo: 0 }, admin);
+    const r = await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 15, minutesAgo: 1 }, admin);
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.status.buildingKw, 8);
     assert.equal(r.data.status.spareKw, 10);
@@ -155,9 +155,17 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
 
     // The building jumps by 7 kW: down at once, and the cushion grows to that jump
     const jump = await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 22, minutesAgo: 0 }, admin);
-    assert.equal(jump.data.status.cushionKw, 7);
-    assert.equal(jump.data.status.spareKw, 0);           // 20 - 15 - 7
-    await until(() => amps(lastLimit()) === 0);   // paused at once
+    assert.equal(jump.status, 200);
+    // A reading acts at most every 5 s; the next round (here every second) takes it otherwise
+    const loadStatus = async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.status;
+    await until(async () => (await loadStatus()).cushionKw === 7);
+    assert.equal((await loadStatus()).spareKw, 0);       // 20 - 15 - 7
+    await until(() => amps(lastLimit()) === 0);   // paused
+
+    // A burst of readings for the same moment replaces one reading, it does not pile up
+    for (let i = 0; i < 50; i++) await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 22 + i / 100, minutesAgo: 0 }, admin);
+    const after = await loadStatus();
+    assert.equal(Math.round(after.reading.kw), 22);
 
     // Viewers see it, cannot change it
     await srv.api('POST', '/api/users', { username: 'loadview', role: 'viewer', password: 'loadview-password' }, admin);

@@ -23,7 +23,7 @@ const users    = require('./db/users');
 const ocppDb   = require('./db/ocpp');
 const emailCodes = require('./db/emailCodes');
 const sessions = require('./auth/sessions');
-const { hashPassword, newPassword } = require('./auth/crypto');
+const { hashPassword, newPassword, clientIp } = require('./auth/crypto');
 const { requireUser } = require('./auth/access');
 const { OcppHub, chargerIdFromPath } = require('./ocpp/hub');
 const { SolarManager } = require('./ocpp/solar');
@@ -153,10 +153,10 @@ async function main() {
         // An unknown ID waits on hold for staff to approve it (ocpp/pending.js)
         const id = chargerIdFromPath(pathname);
         if (err.status === 404 && id && await pending.admit(request, id).catch(() => false)) {
-          return ocppServer.handleUpgrade(request, socket, head, ws => pending.attach(ws, id));
+          return ocppServer.handleUpgrade(request, socket, head, ws => pending.attach(ws, id, request));
         }
         const status = err.status === 404 ? '404 Not Found' : err.status === 401 ? '401 Unauthorized' : '500 Internal Server Error';
-        const who = request.headers['x-forwarded-for'] || request.socket.remoteAddress;
+        const who = clientIp(request);
         log(`OCPP refused ${pathname} from ${who}: ${err.message}`);
         socket.end(`HTTP/1.1 ${status}\r\n${err.status === 401 ? 'WWW-Authenticate: Basic realm="ocpp"\r\n' : ''}Connection: close\r\nContent-Length: 0\r\n\r\n`);
       })

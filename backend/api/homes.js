@@ -17,7 +17,7 @@ const { applyLimit } = require('../ocpp/limits');
 const { hashPassword, newPassword, randomToken, sha256 } = require('../auth/crypto');
 const apiKeys    = require('../db/apiKeys');
 const { API_KEY_PREFIX } = require('../auth/sessions');
-const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson } = require('../auth/access');
+const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson, seesAllHomes } = require('../auth/access');
 const { wrap, intParam, optionalString, httpError } = require('./util');
 
 const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx'];
@@ -168,8 +168,12 @@ module.exports = function homeRoutes(ctx) {
     res.json(hub.view(loadCharger(req)));
   }));
 
+  // Waiting chargers belong to no home yet, so only callers who see every home may list or reject
+  // them (not an API key limited to some homes)
+  const allHomesOnly = (req, res, next) => (seesAllHomes(req.user) ? next() : res.status(403).json({ error: 'your account is not allowed to do this' }));
+
   // Chargers that connected with an unknown ID, waiting for approval (ocpp/pending.js)
-  r.get('/pending-chargers', requirePermission('chargers.manage'), wrap(async (req, res) => {
+  r.get('/pending-chargers', requirePermission('chargers.manage'), allHomesOnly, wrap(async (req, res) => {
     res.json(await ctx.pending.list());
   }));
 
@@ -186,7 +190,7 @@ module.exports = function homeRoutes(ctx) {
     res.status(201).json(charger);
   }));
 
-  r.post('/pending-chargers/:chargerId/reject', requirePermission('chargers.manage'), wrap(async (req, res) => {
+  r.post('/pending-chargers/:chargerId/reject', requirePermission('chargers.manage'), allHomesOnly, wrap(async (req, res) => {
     await ctx.pending.reject(req.params.chargerId);
     await audit(req.user.username, 'charger.rejected', { id: req.params.chargerId });
     res.json({ ok: true });
@@ -198,6 +202,7 @@ module.exports = function homeRoutes(ctx) {
     const id = String(b.id || '').trim();
     if (!/^[A-Za-z0-9._-]{1,48}$/.test(id)) throw httpError(400, 'charger id: 1-48 letters, digits, dot, dash or underscore (the OCPP identity)');
     const homeId = intParam(b.homeId, 'homeId');
+    assertHome(req.user, homeId);
     if (!(await homes.get(homeId))) throw httpError(400, 'unknown home');
     const maxKw = b.maxKw === undefined ? ctx.defaultMaxKw : Number(b.maxKw);
     if (!(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
@@ -205,6 +210,7 @@ module.exports = function homeRoutes(ctx) {
     const password = newPassword();
     await chargers.create({ id, homeId, name: optionalString(b.name, 80, 'name') || id, maxKw, phases, passwordHash: hashPassword(password) });
     await hub.reload(id);
+    await ctx.pending.forget(id);   // a waiting entry for this ID (and its first-seen password) is no longer valid
     await audit(req.user.username, 'charger.created', { id }, homeId);
     res.status(201).json({ charger: hub.view(hub.get(id)), password, url: `${ctx.ocppUrl}/${id}` });
   }));
@@ -215,12 +221,17 @@ module.exports = function homeRoutes(ctx) {
     const maxKw = b.maxKw === undefined ? undefined : Number(b.maxKw);
     if (maxKw !== undefined && !(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
     const homeId = b.homeId === undefined ? undefined : intParam(b.homeId, 'homeId');
+    if (homeId !== undefined) assertHome(req.user, homeId);
     if (homeId !== undefined && !(await homes.get(homeId))) throw httpError(400, 'unknown home');
     const phases = phasesParam(b.phases);
     await chargers.update(c.id, { name: optionalString(b.name, 80, 'name') || undefined, maxKw, phases, homeId });
     await hub.reload(c.id);
-    // A new safety maximum goes to the charger now, not at its next boot
-    if (maxKw !== undefined || phases !== undefined) hub.sendSafetyMax(c.id);
+    if (maxKw !== undefined || phases !== undefined) {
+      // A manual maximum saved for the old circuit is dropped (it could be above the new one), and
+      // the new safety maximum goes to the charger now, not at its next boot
+      await profiles.forget(c.id, 'ChargePointMaxProfile');
+      hub.sendSafetyMax(c.id);
+    }
     await audit(req.user.username, 'charger.updated', b, homeId ?? c.homeId);
     res.json(hub.view(hub.get(c.id)));
   }));

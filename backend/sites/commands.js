@@ -249,11 +249,15 @@ async function sendLimit(ctx, chargerId, payload) {
 }
 
 command('ocpp.set_max_current', 'chargers.control', async (ctx, req) => {
-  const amps = numArg(req, 'amps'), phases = intArg(req, 'phases', 3);
+  const amps = numArg(req, 'amps');
   if (!(amps >= 6 && amps <= 80)) throw new CommandError('amps must be between 6 and 80');
-  if (![1, 3].includes(phases)) throw new CommandError('phases must be 1 or 3');
-  // Never above the safety maximum (the charger's Max kW): that would undo it after a reboot
+  // Never above the safety maximum (the charger's Max kW): that would undo it after a reboot.
+  // The phases are the charger's own, not the caller's, or phases: 1 would slip past the check.
   const point = find(ctx, cpArg(req));
+  const phases = point.phases || 3;
+  if (req.phases !== undefined && Number(req.phases) !== phases) {
+    throw new CommandError(`${point.id} is set up as ${phases}-phase; change that in its settings if it is wrong`);
+  }
   if ((amps * phases * 230) / 1000 > point.maxKw + 0.05) {
     throw new CommandError(`${point.id} may draw at most ${point.maxKw} kW (its Max kW); ${amps} A on ${phases} phase${phases > 1 ? 's' : ''} is more. Raise Max kW first if the circuit allows it`);
   }
@@ -267,6 +271,8 @@ command('ocpp.clear_limit', 'chargers.control', async (ctx, req) => {
   const which = String(req.which ?? 'session');
   if (!payloads[which]) throw new CommandError("which must be 'session', 'max' or 'all'");
   const r = await send(ctx, cpArg(req), 'ClearChargingProfile', payloads[which]);
+  // Clearing 'max' or 'all' also removes the safety maximum: put it straight back
+  if (which !== 'session') ctx.hub.sendSafetyMax(r.cp);
   // The session limit also sits on the running session (ocpp.set_limit); clear that one too
   if (which === 'session') {
     const t = await send(ctx, r.cp, 'ClearChargingProfile', { id: P.SESSION_TX_PROFILE_ID });
