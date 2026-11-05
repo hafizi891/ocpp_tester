@@ -28,10 +28,10 @@ async function startServer(extraEnv = {}) {
     ...process.env,
     PORT: String(port), HOST: '127.0.0.1',
     PUBLIC_URL: `http://127.0.0.1:${port}`,
-    DATABASE_URL: dbUrl, CPMS_DATA_DIR: dataDir,
+    DATABASE_URL: dbUrl,
     FRONTEND_DIR: path.join(dataDir, 'no-frontend'),
     BOOTSTRAP_ADMIN: 'boss', BOOTSTRAP_ADMIN_PASSWORD: 'boss-password-123',
-    COMMAND_REPLY_TIMEOUT_S: '3', CMD_PENDING_TTL_S: '300', MQTT_URL: '',
+    COMMAND_REPLY_TIMEOUT_S: '3', CMD_PENDING_TTL_S: '300',
     ...extraEnv,
   };
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });

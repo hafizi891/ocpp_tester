@@ -1,7 +1,6 @@
 'use strict';
 // One MeterValues sample set, kept whole for the technician's live meter (ocpp.meter): every
-// phase, not only the totals the hub uses. Same shape as the Pi's ocpp_proxy.meter_reading, so
-// the app shows either one.
+// phase, not only the totals the hub uses.
 //   { at, phases: { L1: { voltage, current, power_kw }, ... }, total: { power_kw, energy_kwh, ... } }
 
 // What each OCPP measurand is called in a reading, with the unit it is shown in

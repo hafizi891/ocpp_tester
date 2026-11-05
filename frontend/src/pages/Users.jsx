@@ -7,7 +7,7 @@ import { Confirm, Dialog, Empty, ErrorBox, Field, Loading, OneTimeSecret, useAct
 const ROLE_HINTS = {
   superadmin: 'everything, including users and server setup',
   staff: 'runs homes day to day, manages homeowners and technicians',
-  technician: 'hands-on charger and Pi work, only on assigned homes',
+  technician: 'hands-on charger work, only on assigned homes',
   viewer: 'sees every home, changes nothing',
   driver: 'their own home and charging card',
 };
@@ -142,7 +142,7 @@ export default function Users({ user: me }) {
       <Confirm open={Boolean(removing)} title={`Remove ${removing?.username}?`} confirmLabel="Remove user" danger busy={busy}
         onClose={() => setRemoving(null)}
         onConfirm={async () => { await run(() => api(`/users/${encodeURIComponent(removing.username)}`, { method: 'DELETE' }), 'User removed'); setRemoving(null); users.reload(); }}>
-        <p>Their sessions end now. Passes already on their phone keep working on the Pis until they expire.</p>
+        <p>Their sessions end now.</p>
       </Confirm>
     </div>
   );

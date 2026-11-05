@@ -1,6 +1,6 @@
 # SolGrid: solar-aware charge point management for home EV chargers
 
-One server for every home's chargers. Chargers (or each home's Pi) connect over OCPP 1.6J;
+One server for every home's chargers. Each charger connects straight to it over OCPP 1.6J (no Pi at the house);
 the team and the owners see and control them from the dashboard and the phone apps.
 
 | Part | What it is |
@@ -13,7 +13,7 @@ the team and the owners see and control them from the dashboard and the phone ap
 
 | Role | Can |
 |---|---|
-| admin | Everything: homes, chargers, Pis, users, commands |
+| admin | Everything: homes, chargers, users, commands |
 | read (support) | See every home, charger, session and log; change nothing |
 | driver | Only their linked homes; start and stop with their own card; only their own sessions |
 
@@ -22,7 +22,7 @@ Every charger, card, session, car profile and solar setting belongs to a home.
 ## Run the server (production)
 
 nginx on the server handles HTTPS and forwards to the containers, which listen on 127.0.0.1 only.
-The same nginx can serve other sites, such as Headscale.
+The same nginx can serve other sites.
 
 1. Point the domain's DNS at the server. Open ports 80 and 443 only.
 2. `cd deploy && cp .env.example .env`, then fill in `.env` (long random passwords).
@@ -58,12 +58,10 @@ The same nginx can serve other sites, such as Headscale.
 |---|---|
 | `https://<domain>/` | Dashboard and API |
 | `wss://<domain>/ocpp/<charger-id>` | Chargers, with Basic Auth: user = charger ID, password from "Add charger" |
-| `wss://<domain>/mqtt` | Pis' remote link (account `pi`) |
 
 **Data:**
 - PostgreSQL in the `pg_data` volume.
-- The signing key that every Pi trusts is in the `cpms_data` volume (`/data/signing-key.pem`).
-- Backups run nightly at 02:30 into `deploy/backups/`: a database dump plus a copy of the key, kept 14 days. Copy them off the server too.
+- Backups run nightly at 02:30 into `deploy/backups/`: a database dump, kept 14 days. Copy them off the server too.
 
 ### Restore from a backup
 
@@ -72,25 +70,17 @@ cd deploy
 docker compose stop cpms
 docker compose exec -T postgres psql -U cpms -d postgres -c "DROP DATABASE cpms" -c "CREATE DATABASE cpms"
 docker compose exec -T postgres pg_restore -U cpms -d cpms < backups/cpms-YYYYMMDD-HHMM.dump
-# Only if the key was lost too:
-docker compose cp backups/signing-key-YYYYMMDD-HHMM.pem cpms:/data/signing-key.pem
 docker compose start cpms
 ```
 
-### Secrets
+## Chargers and site limits
 
-- **Registration token:** rotate it in the dashboard (Setup, New registration token) after each batch of SD cards. Pis already registered keep working.
-- **MQTT passwords:** change them in `.env`, run `docker compose up -d`, and put the new `MQTT_PI_PASSWORD` into the golden image's `backend.env`.
-- **Signing key:** never rotate it casually. Every Pi in the field would then need a new image.
-
-### Move from the stand-in charger backend
-
-```sh
-docker compose cp ../../RaspberryPi_AllScript/ble_backend/data cpms:/tmp/ble-data
-docker compose exec cpms node scripts/import-backend.js /tmp/ble-data
-```
-
-This copies the signing key, Pis (one home each), users and the registration token. Run it before any Pi registers with the new server.
+- **New chargers:** a charger that connects with an unknown ID waits on hold (BootNotification answered Pending) and shows on the Fleet page under "New chargers waiting". Approve it into a home and it keeps the OCPP password it already uses; reject it and the ID stays refused. A charger that sent no password cannot be approved.
+- **Safety maximum:** each charger's Max kW and phases are sent as a hard limit (ChargePointMaxProfile, in amps) at every boot and whenever they change. Solar, site limits and manual maximums never go above it.
+- **Site limit (load management):** per home, on the Site limit tab. The chargers share what the building leaves under the site limit, minus a cushion sized from the building's worst 5-minute jump; down at once, up 1 kW per 30 s; every limit expires, leaving a safe floor if the server stops. The building meter comes from:
+  - **FusionSolar:** set `FUSIONSOLAR_*` in `.env`, then pick each home's grid meter ("Find meters");
+  - **a gateway or script:** make a meter key on the tab and `POST /api/homes/<id>/load/reading` with `{"watts": 18500, "at": "<meter time>"}` (grid import, chargers included; negative while exporting). A meter key can do nothing else;
+  - **typed in** on the tab, for testing.
 
 ## Develop
 
@@ -107,6 +97,5 @@ cd frontend && npm install && BACKEND_URL=http://localhost:3001 npm run dev   # 
 
 ## Known limits
 
-- **Shared Pi MQTT account:** all Pis share one MQTT account. A Pi still runs only commands signed for its own serial, but it could read other sites' signed traffic. One account per Pi is the next step.
-- **Solar from a URL:** the server can read only public URLs. Inverters on a home network will be read by the Pi proxy (planned).
-- **No offline charging control yet:** with no internet, a charger follows its own offline settings. The Pi OCPP proxy will keep Bluetooth control and local start/stop working.
+- **Solar from a URL:** the server can read only public URLs, not inverters on a home network.
+- **No internet at the house:** the charger follows its own offline settings and its local card list (kept in sync by the server). A solar limit sent before the outage expires after 15 minutes, so the charger is not stuck at an old solar limit.

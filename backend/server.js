@@ -5,7 +5,7 @@
 //
 //   /ocpp/<charger-id>   chargers (WebSocket, Basic Auth)
 //   /api/*               REST API (Bearer session token)
-//   /socket.io/          live updates (session token); namespace /terminal: SSH to Pis
+//   /socket.io/          live updates (session token)
 //   /                    dashboard (frontend/dist)
 
 const fs      = require('fs');
@@ -22,29 +22,23 @@ const misc     = require('./db/misc');
 const users    = require('./db/users');
 const ocppDb   = require('./db/ocpp');
 const emailCodes = require('./db/emailCodes');
-const signing  = require('./auth/signing');
 const sessions = require('./auth/sessions');
 const { hashPassword, newPassword } = require('./auth/crypto');
 const { requireUser } = require('./auth/access');
 const { OcppHub }      = require('./ocpp/hub');
 const { SolarManager } = require('./ocpp/solar');
+const { LoadManager }  = require('./ocpp/loadManager');
+const { PendingChargers } = require('./ocpp/pending');
+const { FusionSolar } = require('./ocpp/fusionSolar');
+const pendingDb = require('./db/pendingChargers');
 const { CardSync }     = require('./ocpp/cardSync');
-const { startRemote }  = require('./sites/remote');
 const { attachLive }   = require('./live');
-const terminal = require('./terminal');
 const { wrap, errorHandler } = require('./api/util');
 
 const log = (...a) => console.log(`${new Date().toISOString()} ${a.join(' ')}`);
 
 // Public WebSocket address chargers use: https://x -> wss://x/ocpp
 const ocppUrl = `${config.publicUrl.replace(/^http/, 'ws')}/ocpp`;
-
-async function ensureSettings() {
-  if (!(await misc.getSetting('register_token'))) {
-    await misc.setSetting('register_token', require('crypto').randomBytes(24).toString('hex'));
-  }
-  if ((await misc.getSetting('pass_hours')) === null) await misc.setSetting('pass_hours', 48);
-}
 
 // First start: create the admin named in BOOTSTRAP_ADMIN, so someone can sign in
 async function ensureAdmin() {
@@ -74,28 +68,23 @@ const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self
   + "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 async function main() {
-  signing.load(log);
-  terminal.load(log);
   await migrate(log);
-  await ensureSettings();
   await ensureAdmin();
 
   const hub = new OcppHub({ log });
   await hub.init();
   const solar = new SolarManager(hub, log);
   await solar.init();
+  const load = new LoadManager(hub, log);
+  await load.init();
   const cardSync = new CardSync({ hub, log, delayMs: config.cardSyncDelayS * 1000 }).start();
-  const remote = config.mqttUrl
-    ? startRemote({ url: config.mqttUrl, username: config.mqttUsername, password: config.mqttPassword }, log)
-    : null;
+  const pending = new PendingChargers({ hub, log });
+  const fusion = new FusionSolar({ load, log }).start();
 
   const ctx = {
-    hub, solar, remote, cardSync, log, ocppUrl,
+    hub, solar, load, fusion, cardSync, pending, log, ocppUrl,
     publicUrl: config.publicUrl,
     defaultMaxKw: config.defaultChargerMaxKw,
-    mqttPublicUrl: config.mqttPublicUrl,
-    mqttPiUsername: config.mqttPiUsername,
-    mqttPiPassword: config.mqttPiPassword,
   };
 
   // ----------------------------------------------------------- HTTP
@@ -113,14 +102,13 @@ async function main() {
   app.use('/api', require('./api/auth')(ctx));
   app.use('/api', require('./api/account')(ctx));
   app.use('/api', requireUser);
+  // A meter key only sends its home's meter readings; it sees nothing else
+  app.use('/api', (req, res, next) => (req.user.role === 'meter' && !/^\/homes\/\d+\/load\/reading$/.test(req.path)
+    ? res.status(403).json({ error: 'a meter key can only send meter readings' }) : next()));
   app.use('/api', require('./api/sites')(ctx));
   app.use('/api', require('./api/homes')(ctx));
-  const admin = require('./api/admin')(ctx);
-  app.use('/api', admin.router);
+  app.use('/api', require('./api/admin')(ctx));
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
-
-  app.get('/labels', admin.labelsPage);
-  app.get('/vendor/qrcode.js', (req, res) => res.type('js').sendFile(require.resolve('qrcode-generator/qrcode.js')));
 
   // Dashboard: hashed assets cache forever, index.html never
   if (fs.existsSync(path.join(config.frontendDir, 'index.html'))) {
@@ -143,8 +131,8 @@ async function main() {
   // ----------------------------------------------------------- live updates
   // destroyUpgrade off: engine.io would otherwise close OCPP upgrades still waiting on authentication
   const io = new Server(server, { serveClient: false, maxHttpBufferSize: 16 * 1024, destroyUpgrade: false });
-  const live = attachLive(io, { hub, remote, log });
-  const terminals = terminal.attachTerminal(io, { log });
+  const live = attachLive(io, { hub, log });
+  pending.on('changed', () => io.to('staff').emit('pending'));
 
   // ----------------------------------------------------------- OCPP
   const ocppServer = new WebSocketServer({
@@ -161,7 +149,12 @@ async function main() {
     socket.on('error', () => {});
     hub.authenticate(request, pathname)
       .then(charger => ocppServer.handleUpgrade(request, socket, head, ws => hub.attach(ws, charger, request)))
-      .catch(err => {
+      .catch(async err => {
+        // An unknown ID waits on hold for staff to approve it (ocpp/pending.js)
+        const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
+        if (err.status === 404 && await pending.admit(request, id).catch(() => false)) {
+          return ocppServer.handleUpgrade(request, socket, head, ws => pending.attach(ws, id));
+        }
         const status = err.status === 404 ? '404 Not Found' : err.status === 401 ? '401 Unauthorized' : '500 Internal Server Error';
         const who = request.headers['x-forwarded-for'] || request.socket.remoteAddress;
         log(`OCPP refused ${pathname} from ${who}: ${err.message}`);
@@ -177,13 +170,13 @@ async function main() {
       sessions.pruneExpired().catch(() => {});
       emailCodes.pruneExpired().catch(() => {});
       misc.pruneAudit().catch(() => {});
+      pendingDb.prune().catch(() => {});
     }, 3600_000),
   ];
 
   server.listen(config.port, config.host, () => {
     log(`SolGrid listening on ${config.host}:${config.port}`);
     log(`Public URL ${config.publicUrl}; chargers connect to ${ocppUrl}/<charger-id>`);
-    log(`Remote link to Pis: ${remote ? config.mqttUrl : 'off (MQTT_URL not set)'}`);
     if (!config.publicUrl.startsWith('https://')) log('WARNING: PUBLIC_URL is not https. Use plain HTTP only for local testing.');
   });
 
@@ -198,11 +191,12 @@ async function main() {
     timers.forEach(clearInterval);
     server.close();
     solar.close();
+    load.close();
+    pending.close();
+    fusion.close();
     hub.close();
     live.close();
-    terminals.close();
     io.close();
-    remote?.close();
     await pool.end().catch(() => {});
     process.exit(0);
   }

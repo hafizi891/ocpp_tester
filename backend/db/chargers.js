@@ -10,6 +10,7 @@ function rowToCharger(r) {
     name:         r.name,
     station:      r.name,          // older dashboard and app field name
     maxKw:        r.max_kw,
+    phases:       r.phases,
     status:       r.status,
     kw:           r.kw,
     vendor:       r.vendor,
@@ -38,17 +39,17 @@ async function passwordHash(id) {
   return rows[0]?.password_hash || null;
 }
 
-async function create({ id, homeId, name, maxKw, passwordHash }) {
+async function create({ id, homeId, name, maxKw, phases = 3, passwordHash }) {
   const { rows } = await pool.query(
-    `INSERT INTO chargers (id, home_id, name, max_kw, password_hash) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [id, homeId, name || id, maxKw, passwordHash]);
+    `INSERT INTO chargers (id, home_id, name, max_kw, phases, password_hash) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [id, homeId, name || id, maxKw, phases, passwordHash]);
   return rowToCharger(rows[0]);
 }
 
-async function update(id, { name, maxKw, homeId }) {
+async function update(id, { name, maxKw, phases, homeId }) {
   const { rows } = await pool.query(
-    `UPDATE chargers SET name = COALESCE($2, name), max_kw = COALESCE($3, max_kw), home_id = COALESCE($4, home_id)
-      WHERE id = $1 RETURNING *`, [id, name ?? null, maxKw ?? null, homeId ?? null]);
+    `UPDATE chargers SET name = COALESCE($2, name), max_kw = COALESCE($3, max_kw), home_id = COALESCE($4, home_id),
+      phases = COALESCE($5, phases) WHERE id = $1 RETURNING *`, [id, name ?? null, maxKw ?? null, homeId ?? null, phases ?? null]);
   return rows[0] ? rowToCharger(rows[0]) : null;
 }
 

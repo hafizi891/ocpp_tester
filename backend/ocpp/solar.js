@@ -129,8 +129,8 @@ class SolarManager {
     if (!online.length) return;
     const share = availableKw / online.length;
     for (const c of online) {
-      // The phases the charger is using, from its last meter reading; 3 until it has shown them
-      const phases = phasesFromMeter(this.hub.get(c.id)?.meter) || 3;
+      // The phases the charger is using, from its last meter reading; until then the phases it is wired for
+      const phases = phasesFromMeter(this.hub.get(c.id)?.meter) || c.phases || 3;
       pushLimit(this.hub, c.id, solarPayload(Math.min(share, c.maxKw), phases), { requestedBy: 'solar' });
     }
   }

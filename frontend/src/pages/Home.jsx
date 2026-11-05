@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { useResource } from '../hooks';
-import { ErrorBox, fmtAgo, Loading, Tabs } from '../ui';
+import { ErrorBox, Loading, Tabs } from '../ui';
 import { HomeForm } from './HomeForm';
 import Chargers from './home/Chargers';
 import Sessions from './home/Sessions';
@@ -9,6 +9,7 @@ import Energy from './home/Energy';
 import Cards from './home/Cards';
 import CarProfiles from './home/CarProfiles';
 import Solar from './home/Solar';
+import Load from './home/Load';
 import JoinCode from './home/JoinCode';
 import Activity from './Activity';
 import { can } from '../perm';
@@ -31,6 +32,7 @@ export default function Home({ id, tab, user }) {
       { key: 'cards', label: 'Cards' },
       { key: 'profiles', label: 'Car profiles' },
       { key: 'solar', label: 'Solar' },
+      ...(can(user, 'load.view') ? [{ key: 'load', label: 'Site limit' }] : []),
       { key: 'activity', label: 'Activity' },
     ] : []),
   ];
@@ -43,7 +45,7 @@ export default function Home({ id, tab, user }) {
           {staff && <a className="crumb" href="#/">Fleet</a>}
           <h1>{h.name}</h1>
           <p className="quiet">
-            {[h.address, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`, h.pi ? `Pi ${h.pi.name || h.pi.serial} ${h.pi.online === false ? `offline since ${fmtAgo(h.pi.since)}` : h.pi.online ? 'online' : ''}` : (staff ? 'no Pi' : '')]
+            {[h.address, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`]
               .filter(Boolean).join(' · ')}
           </p>
         </div>
@@ -57,6 +59,7 @@ export default function Home({ id, tab, user }) {
       {current === 'cards' && <Cards home={h} user={user} />}
       {current === 'profiles' && <CarProfiles home={h} user={user} />}
       {current === 'solar' && <Solar home={h} user={user} />}
+      {current === 'load' && <Load home={h} user={user} />}
       {current === 'activity' && <Activity homeId={h.id} embedded />}
       <HomeForm open={editing} home={h} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); home.reload(); }} />
     </div>

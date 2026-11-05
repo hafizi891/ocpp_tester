@@ -77,8 +77,20 @@ async function saveSolar(homeId, config) {
      ON CONFLICT (home_id) DO UPDATE SET config = EXCLUDED.config`, [homeId, config]);
 }
 
+async function loadConfigs() {
+  const { rows } = await pool.query('SELECT home_id, config FROM load_config');
+  return rows;
+}
+
+async function saveLoad(homeId, config) {
+  await pool.query(
+    `INSERT INTO load_config (home_id, config) VALUES ($1, $2)
+     ON CONFLICT (home_id) DO UPDATE SET config = EXCLUDED.config`, [homeId, config]);
+}
+
 module.exports = {
   listCar, getCar, insertCar, updateCar, deleteCar,
   saved, save, forget,
   solarConfigs, saveSolar,
+  loadConfigs, saveLoad,
 };

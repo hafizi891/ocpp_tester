@@ -5,7 +5,6 @@ import { Field, Icon, LogoMark, ToastHost, Wordmark } from './ui';
 import Fleet from './pages/Fleet';
 import Home from './pages/Home';
 import Charger from './pages/Charger';
-import Pis from './pages/Pis';
 import Users from './pages/Users';
 import Setup from './pages/Setup';
 import Activity from './pages/Activity';
@@ -63,7 +62,6 @@ function Shell({ session, onSignOut, liveState, children }) {
   const staff = !isHomeowner(user);
   const links = [
     { href: '#/', label: staff ? 'Fleet' : 'My home', icon: 'fleet', on: !parts[0] || parts[0] === 'homes' || parts[0] === 'chargers' },
-    ...(can(user, 'pis.view') ? [{ href: '#/pis', label: 'Pis', icon: 'pi', on: parts[0] === 'pis' }] : []),
     ...(managesUsers(user) ? [{ href: '#/users', label: 'Users', icon: 'users', on: parts[0] === 'users' }] : []),
     ...(can(user, 'audit.view') ? [{ href: '#/activity', label: 'Activity', icon: 'activity', on: parts[0] === 'activity' }] : []),
     ...(can(user, 'setup.manage') ? [{ href: '#/setup', label: 'Setup', icon: 'setup', on: parts[0] === 'setup' }] : []),
@@ -99,7 +97,6 @@ function Router({ user }) {
   const [section, id, tab] = parts;
   if (section === 'homes' && id) return <Home id={Number(id)} tab={tab || 'chargers'} user={user} />;
   if (section === 'chargers' && id) return <Charger id={decodeURIComponent(id)} user={user} />;
-  if (section === 'pis' && can(user, 'pis.view')) return <Pis user={user} />;
   if (section === 'users' && managesUsers(user)) return <Users user={user} />;
   if (section === 'setup' && can(user, 'setup.manage')) return <Setup user={user} />;
   if (section === 'activity' && can(user, 'audit.view')) return <Activity />;

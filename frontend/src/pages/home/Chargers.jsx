@@ -44,15 +44,15 @@ function ChargerCard({ c, session, home, user, onChanged }) {
 }
 
 function AddCharger({ home, open, onClose, onAdded }) {
-  const [f, setF] = useState({ id: '', name: '', maxKw: '7.4' });
+  const [f, setF] = useState({ id: '', name: '', maxKw: '7.4', phases: '1' });
   const [created, setCreated] = useState(null);
   const [run, busy] = useAction();
   const set = k => e => setF(x => ({ ...x, [k]: e.target.value }));
-  const close = () => { setCreated(null); setF({ id: '', name: '', maxKw: '7.4' }); onClose(); };
+  const close = () => { setCreated(null); setF({ id: '', name: '', maxKw: '7.4', phases: '1' }); onClose(); };
 
   async function submit(e) {
     e.preventDefault();
-    const r = await run(() => api('/chargers', { method: 'POST', body: { id: f.id.trim(), name: f.name.trim() || undefined, maxKw: Number(f.maxKw), homeId: home.id } }));
+    const r = await run(() => api('/chargers', { method: 'POST', body: { id: f.id.trim(), name: f.name.trim() || undefined, maxKw: Number(f.maxKw), phases: Number(f.phases), homeId: home.id } }));
     if (r) { setCreated(r); onAdded(); }
   }
 
@@ -60,7 +60,7 @@ function AddCharger({ home, open, onClose, onAdded }) {
     <Dialog title={created ? 'Set up the charger' : 'Add a charger'} open={open} onClose={close}>
       {created ? (
         <div className="stack">
-          <p>Enter these in the charger's OCPP settings (or the Pi proxy). The password is shown only now: copy it before closing.</p>
+          <p>Enter these in the charger's OCPP settings. The password is shown only now: copy it before closing.</p>
           <OneTimeSecret label="Server address" value={created.url} />
           <OneTimeSecret label="Username / charge point ID" value={created.charger.id} />
           <OneTimeSecret label="Password" value={created.password} />
@@ -72,7 +72,10 @@ function AddCharger({ home, open, onClose, onAdded }) {
             {id => <input id={id} value={f.id} onChange={set('id')} required pattern="[A-Za-z0-9._\-]{1,48}" maxLength={48} />}
           </Field>
           <Field label="Name" hint="Shown to the owner, e.g. Porch or Garage">{id => <input id={id} value={f.name} onChange={set('name')} maxLength={80} />}</Field>
-          <Field label="Maximum power (kW)">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={set('maxKw')} required />}</Field>
+          <div className="row-2">
+            <Field label="Maximum power (kW)" hint="The most this charger may ever draw (its circuit breaker). Sent to the charger as a hard limit at every start.">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={set('maxKw')} required />}</Field>
+            <Field label="Wired for">{id => <select id={id} value={f.phases} onChange={set('phases')}><option value="1">1 phase</option><option value="3">3 phases</option></select>}</Field>
+          </div>
           <div className="actions">
             <button type="button" className="btn btn-ghost" onClick={close}>Cancel</button>
             <button className="btn btn-primary" disabled={busy}>Add charger</button>

@@ -1,7 +1,7 @@
 'use strict';
 
 // Card list sync: a home's chargers keep their own card list the same as SolGrid's, so a blocked
-// card stays blocked and a homeowner's card works while the Pi or the internet is down.
+// card stays blocked and a homeowner's card works while the internet is down.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

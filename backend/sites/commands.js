@@ -2,9 +2,8 @@
 
 // The command set the Charger Setup and EV Charging apps send to a site
 // (POST /api/sites/:serial/commands). Names, arguments, access levels and messages match
-// ble_wifi/ocpp_bridge.py, so the apps behave the same online as over Bluetooth.
-// ocpp.*, cpms.* and driver.* run here, where the charger connections are;
-// pi.*, wifi.* and load.* are forwarded to the home's Pi over MQTT.
+// ble_wifi/ocpp_bridge.py, so the apps keep working unchanged.
+// Everything runs here, where the charger connections are.
 
 const sessionsDb     = require('../db/sessions');
 const tagsDb         = require('../db/tags');
@@ -17,7 +16,7 @@ const { audit }      = require('../db/misc');
 const P              = require('../ocpp/profiles');
 const L              = require('../ocpp/limits');
 const { FIELDS: SOLAR_FIELDS } = require('../ocpp/solar');
-const { can, piRole } = require('../auth/permissions');
+const { can } = require('../auth/permissions');
 
 class CommandError extends Error {}
 
@@ -115,7 +114,7 @@ command('ocpp.sessions', 'chargers.view', async (ctx, req) => {
   })) }];
 });
 
-// The last meter reading, per phase (ocpp/meter.js); the Pi answers the same over Bluetooth
+// The last meter reading, per phase (ocpp/meter.js)
 command('ocpp.meter', 'chargers.view', async (ctx, req) => {
   const id = find(ctx, cpArg(req)).id;
   const reading = ctx.hub.get(id)?.meter || null;
@@ -253,7 +252,12 @@ command('ocpp.set_max_current', 'chargers.control', async (ctx, req) => {
   const amps = numArg(req, 'amps'), phases = intArg(req, 'phases', 3);
   if (!(amps >= 6 && amps <= 80)) throw new CommandError('amps must be between 6 and 80');
   if (![1, 3].includes(phases)) throw new CommandError('phases must be 1 or 3');
-  const r = await send(ctx, cpArg(req), 'SetChargingProfile', P.maxCurrentPayload(amps, phases));
+  // Never above the safety maximum (the charger's Max kW): that would undo it after a reboot
+  const point = find(ctx, cpArg(req));
+  if ((amps * phases * 230) / 1000 > point.maxKw + 0.05) {
+    throw new CommandError(`${point.id} may draw at most ${point.maxKw} kW (its Max kW); ${amps} A on ${phases} phase${phases > 1 ? 's' : ''} is more. Raise Max kW first if the circuit allows it`);
+  }
+  const r = await send(ctx, point.id, 'SetChargingProfile', P.maxCurrentPayload(amps, phases));
   return [expect(r, { Accepted: `{cp} maximum set to ${amps} A (${phases}-phase)` }, PROFILE_FAIL), null];
 });
 
@@ -552,27 +556,12 @@ command('driver.cancel_reservation', 'charge.own', async (ctx, req) => {
 
 // ------------------------------------------------------------- dispatch
 
-const FORWARDED = /^(pi|wifi|load)\./;
-// Anyone who sees the chargers may ask why charging is at its speed (the homeowner's Charge tab);
-// the Pi itself keeps load.set to technicians
-const FORWARDED_TO_VIEWERS = new Set(['load.status']);
-
-// ctx: { user, home, device, hub, solar, remote, publicUrl, ocppUrl }
-// Returns { status, body } with the Pi's reply shape { cmd, ok, msg, data }.
+// ctx: { user, home, hub, solar, cardSync, publicUrl, ocppUrl }
+// Returns { status, body } with the reply shape { cmd, ok, msg, data }.
 async function run(ctx, req) {
   const name = typeof req.cmd === 'string' ? req.cmd : '';
   const result = { cmd: name.slice(0, 40), ok: false, msg: '' };
   if (Number.isInteger(req.id)) result.id = req.id;
-
-  if (FORWARDED.test(name)) {
-    if (!ctx.device) return { status: 200, body: { ...result, msg: 'this home has no Pi, so Pi and Wi-Fi commands are not available' } };
-    if (!ctx.remote) return { status: 503, body: { error: 'remote link to the Pis is not set up on this server' } };
-    // The Pi checks its own access levels; homeowners never reach pi.* or wifi.*
-    const needs = FORWARDED_TO_VIEWERS.has(name) ? 'chargers.view' : 'pis.view';
-    if (!can(ctx.user, needs)) return { status: 200, body: { ...result, msg: `your account is not allowed to use ${name}` } };
-    const caller = { user: ctx.user.username, role: piRole(ctx.user.role), id_tag: ctx.user.idTag || '' };
-    return ctx.remote.command(ctx.device.serial, caller, req);
-  }
 
   let data = null;
   try {

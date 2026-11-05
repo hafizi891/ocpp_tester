@@ -5,7 +5,7 @@
 //   technician                 only the homes assigned to them (user_homes)
 //   driver (homeowner)         only their own homes, and only their own card's sessions
 // API keys act as staff (write scope) or viewer (read scope), optionally limited to some
-// homes (keyHomes), and never manage accounts, Pis, server setup or charger passwords.
+// homes (keyHomes), and never manage accounts, server setup or charger passwords.
 
 const { userForToken, bearer } = require('./sessions');
 const { httpError } = require('./crypto');
@@ -50,7 +50,7 @@ const requirePermission = permission => (req, res, next) => {
   next();
 };
 
-// Accounts, Pis, setup, credentials: a person signed in, not an API key
+// Accounts, setup, credentials: a person signed in, not an API key
 function requirePerson(req, res, next) {
   if (req.user?.apiKey) return res.status(403).json({ error: 'API keys cannot do this; sign in as a person' });
   next();

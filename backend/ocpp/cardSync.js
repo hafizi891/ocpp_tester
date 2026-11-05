@@ -2,8 +2,8 @@
 
 // Keeps each charger's own card list (OCPP local authorization list) the same as the home's list
 // in SolGrid: the listed cards with their status, plus the homeowners' own cards. A charger uses
-// that list when it cannot reach the Pi, so a blocked card stays blocked and a new card works
-// even while the Pi or the internet is down.
+// that list when it cannot reach the server, so a blocked card stays blocked and a new card works
+// even while the internet is down.
 //
 // Every card change raises the home's card_list_version. A few seconds later (several quick edits
 // become one send) each connected charger of the home is asked for its list version and gets the

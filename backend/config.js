@@ -22,12 +22,10 @@ const databaseUrl = () => {
 module.exports = {
   port:                 num('PORT', 3001),
   host:                 process.env.HOST || '0.0.0.0',
-  // Public address of this server, e.g. https://cpms.example.com. Pis and phones use it.
+  // Public address of this server, e.g. https://cpms.example.com. Chargers and phones use it.
   publicUrl:            (process.env.PUBLIC_URL || 'http://localhost:3001').replace(/\/+$/, ''),
   databaseUrl:          databaseUrl(),
   dbPoolMax:            num('DB_POOL_MAX', 10),
-  // Secrets that are files, not database rows (signing key)
-  dataDir:              process.env.CPMS_DATA_DIR || path.join(__dirname, 'data'),
   // Built dashboard; served when present
   frontendDir:          process.env.FRONTEND_DIR || path.join(__dirname, '..', 'frontend', 'dist'),
   // Set when nginx or another proxy is in front, so client IPs are read from X-Forwarded-For
@@ -41,34 +39,19 @@ module.exports = {
   defaultChargerMaxKw:  num('DEFAULT_CHARGER_MAX_KW', 22),
   // Seconds after a card change before the home's chargers get their new card list
   cardSyncDelayS:       num('CARD_SYNC_DELAY_S', 30),
+  // Seconds between site load management rounds (ocpp/loadManager.js)
+  loadControlS:         num('LOAD_CONTROL_S', 30),
+  // Huawei FusionSolar Northbound account for building meter readings (ocpp/fusionSolar.js); empty URL = off
+  fusionSolar: {
+    url:        (process.env.FUSIONSOLAR_URL || '').replace(/\/+$/, '').replace(/\/thirdData$/, ''),
+    user:       process.env.FUSIONSOLAR_USER || '',
+    systemCode: process.env.FUSIONSOLAR_SYSTEM_CODE || '',
+    pollS:      Math.max(1, num('FUSIONSOLAR_POLL_S', 300)),
+  },
 
   // Optional first admin, created at start when no admin exists
   bootstrapAdmin:       process.env.BOOTSTRAP_ADMIN || '',
   bootstrapPassword:    process.env.BOOTSTRAP_ADMIN_PASSWORD || '',
-
-  // Remote link to the Pis (pi.* commands). Empty URL = off.
-  mqttUrl:              process.env.MQTT_URL || '',
-  mqttUsername:         process.env.MQTT_USERNAME || '',
-  mqttPassword:         process.env.MQTT_PASSWORD || '',
-  // Broker address handed to Pis in backend.env (may differ from the server's own, e.g. wss://domain/mqtt)
-  mqttPublicUrl:        process.env.MQTT_PUBLIC_URL || process.env.MQTT_URL || '',
-  mqttPiUsername:       process.env.MQTT_PI_USERNAME || '',
-  mqttPiPassword:       process.env.MQTT_PI_PASSWORD || '',
-
-  // VPN for IT's SSH access: approved Pis get a single-use key for this Headscale (vpn.js).
-  // Empty URL = off. The API key comes from `headscale apikeys create`.
-  headscale: {
-    url:     (process.env.HEADSCALE_URL || '').replace(/\/+$/, ''),
-    apiKey:  process.env.HEADSCALE_API_KEY || '',
-    userId:  process.env.HEADSCALE_USER_ID || '1',
-    tag:     process.env.HEADSCALE_TAG || 'tag:customer-pi',
-  },
-
-  // Web terminal (terminal.js): the account the server signs in as on the Pis, over the VPN
-  terminal: {
-    user:    process.env.PI_SSH_USER || 'pi',
-    port:    num('PI_SSH_PORT', 22),
-  },
 
   // Outgoing email (account details). Empty host = off.
   smtp: {

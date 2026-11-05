@@ -375,4 +375,3 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 }
 
 /* Web terminal on a Pi (PiTerminal.jsx): always dark, like a console */
-.terminal-box { height: min(480px, 60vh); padding: 8px; border-radius: var(--r-sm); background: #0f1729; overflow: hidden; }

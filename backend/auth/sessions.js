@@ -51,7 +51,7 @@ const API_KEY_PREFIX = 'cpms_';
 const lastTouched = new Map();   // key id -> ms, so last_used_at is written at most once a minute
 
 // The caller behind an API key, shaped like a user: write keys act as staff, read keys as
-// viewer, and keyHomes (when set) limits them to some homes
+// viewer, meter keys may only send meter readings; keyHomes (when set) limits them to some homes
 async function callerForApiKey(key) {
   const k = await apiKeys.byHash(sha256(key));
   if (!k) return null;
@@ -59,11 +59,13 @@ async function callerForApiKey(key) {
     lastTouched.set(k.id, Date.now());
     apiKeys.touch(k.id).catch(() => {});
   }
+  // BIGINT[] comes back as strings; home checks compare numbers
+  const homes = k.homes ? k.homes.map(Number) : null;
   return {
     username: `api:${k.name}`,
-    role: k.scope === 'write' ? 'staff' : 'viewer',
-    homes: k.homes || [],
-    keyHomes: k.homes,
+    role: { write: 'staff', read: 'viewer', meter: 'meter' }[k.scope] || 'viewer',
+    homes: homes || [],
+    keyHomes: homes,
     idTag: '',
     apiKey: { id: k.id, name: k.name, scope: k.scope },
   };

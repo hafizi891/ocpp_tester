@@ -53,7 +53,7 @@ export default function Solar({ home, user }) {
           </div>
           {v.mode === 'auto' && (
             <>
-              <Field label="Inverter URL" hint="A public https address returning JSON. Addresses on the home network cannot be reached from the server; the Pi proxy will read those.">
+              <Field label="Inverter URL" hint="A public https address returning JSON. Addresses on the home network cannot be reached from the server.">
                 {id => <input id={id} type="url" value={v.autoUrl} onChange={set('autoUrl')} placeholder="https://example.com/api/solar" required />}
               </Field>
               <div className="row-3">

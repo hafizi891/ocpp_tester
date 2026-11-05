@@ -77,14 +77,14 @@ function Controls({ c, home, session, canRestart }) {
 function ChargerSettings({ c, onChanged }) {
   const [run, busy] = useAction();
   const [editing, setEditing] = useState(false);
-  const [f, setF] = useState({ name: c.name, maxKw: String(c.maxKw) });
+  const [f, setF] = useState({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) });
   const [newPassword, setNewPassword] = useState(null);
   const [askPassword, setAskPassword] = useState(false);
   const [removing, setRemoving] = useState(false);
 
   async function save(e) {
     e.preventDefault();
-    const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { name: f.name.trim(), maxKw: Number(f.maxKw) } }), 'Charger saved');
+    const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { name: f.name.trim(), maxKw: Number(f.maxKw), phases: Number(f.phases) } }), 'Charger saved');
     if (r) { setEditing(false); onChanged(r); }
   }
 
@@ -92,7 +92,7 @@ function ChargerSettings({ c, onChanged }) {
     <section className="stack" aria-labelledby="h-settings">
       <h2 id="h-settings" className="section-title">Charger settings</h2>
       <div className="actions-left">
-        <button className="btn" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw) }); setEditing(true); }}>Rename or change power</button>
+        <button className="btn" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) }); setEditing(true); }}>Rename or change power</button>
         <button className="btn" onClick={() => setAskPassword(true)}>New charger password</button>
         <button className="btn btn-ghost" onClick={() => setRemoving(true)}>Remove charger</button>
       </div>
@@ -100,7 +100,10 @@ function ChargerSettings({ c, onChanged }) {
       <Dialog title="Charger settings" open={editing} onClose={() => setEditing(false)}>
         <form className="stack" onSubmit={save}>
           <Field label="Name">{id => <input id={id} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} required maxLength={80} />}</Field>
-          <Field label="Maximum power (kW)">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={e => setF({ ...f, maxKw: e.target.value })} required />}</Field>
+          <div className="row-2">
+            <Field label="Maximum power (kW)" hint="The most this charger may ever draw (its circuit breaker). Sent to the charger as a hard limit at every start.">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={e => setF({ ...f, maxKw: e.target.value })} required />}</Field>
+            <Field label="Wired for">{id => <select id={id} value={f.phases} onChange={e => setF({ ...f, phases: e.target.value })}><option value="1">1 phase</option><option value="3">3 phases</option></select>}</Field>
+          </div>
           <div className="actions">
             <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>Cancel</button>
             <button className="btn btn-primary" disabled={busy}>Save</button>

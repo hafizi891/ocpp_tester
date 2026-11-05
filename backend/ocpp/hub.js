@@ -11,6 +11,7 @@
 
 const EventEmitter = require('events');
 const { meterReading } = require('./meter');
+const { maxCurrentPayload, ampsFor } = require('./profiles');
 const crypto       = require('crypto');
 const config       = require('../config');
 const chargersDb   = require('../db/chargers');
@@ -22,13 +23,10 @@ const usersDb      = require('../db/users');
 const reservationsDb = require('../db/reservations');
 const profilesDb   = require('../db/profiles');
 const { checkPassword, httpError } = require('../auth/crypto');
-const { verifyPi } = require('../auth/piAuth');
 
 // A charger that never answers must not block its queue for long
 const INFLIGHT_TIMEOUT_MS = (config.commandReplyTimeoutS + 5) * 1000;
 const ACTIVE_STATUSES = new Set(['Charging', 'SuspendedEV', 'SuspendedEVSE']);
-// A home's Pi adds its chargers itself up to this many; more is unusual for a house
-const MAX_CHARGERS_FROM_PI = 8;
 
 class OcppHub extends EventEmitter {
   constructor({ log = console.log } = {}) {
@@ -50,7 +48,7 @@ class OcppHub extends EventEmitter {
     return Object.assign(c, {
       ws: null, connectionState: 'disconnected', lastSeen: c.lastSeenDb, lastMessage: null,
       protocol: 'ocpp1.6', remoteAddress: null, ocppStatus: null, connectors: {},
-      firmwareStatus: null, diagnosticsStatus: null, outbox: [], inflight: null, viaPi: null,
+      firmwareStatus: null, diagnosticsStatus: null, outbox: [], inflight: null,
     });
   }
 
@@ -67,12 +65,11 @@ class OcppHub extends EventEmitter {
   view(c) {
     return {
       id: c.id, ocppIdentity: c.id, homeId: c.homeId, name: c.name, station: c.name,
-      maxKw: c.maxKw, status: c.status, kw: c.kw, ocppStatus: c.ocppStatus, connectors: c.connectors,
+      maxKw: c.maxKw, phases: c.phases, status: c.status, kw: c.kw, ocppStatus: c.ocppStatus, connectors: c.connectors,
       vendor: c.vendor, model: c.model, serialNumber: c.serialNumber, firmware: c.firmware,
       hasPassword: c.hasPassword, protocol: c.protocol,
       connectionState: c.connectionState, lastSeen: c.lastSeen, lastBoot: c.lastBoot, lastMessage: c.lastMessage,
       firmwareStatus: c.firmwareStatus, diagnosticsStatus: c.diagnosticsStatus,
-      viaPi: c.viaPi || null,   // serial of the Pi proxy the charger connects through, if any
       endpoint: `/ocpp/${c.id}`, pendingCommands: c.outbox.length + (c.inflight ? 1 : 0),
     };
   }
@@ -87,7 +84,7 @@ class OcppHub extends EventEmitter {
       return;
     }
     if (old) {
-      Object.assign(old, { name: row.name, station: row.name, maxKw: row.maxKw, homeId: row.homeId, hasPassword: row.hasPassword });
+      Object.assign(old, { name: row.name, station: row.name, maxKw: row.maxKw, phases: row.phases, homeId: row.homeId, hasPassword: row.hasPassword });
     } else {
       this.chargers.set(id, this._withLive(row));
     }
@@ -102,22 +99,10 @@ class OcppHub extends EventEmitter {
   // ------------------------------------------------------------- connections
 
   // Checks the upgrade request. Returns the charger, or throws httpError(401/404).
-  // Either the charger itself (Basic Auth) or its home's Pi proxy (signed with the Pi's device key).
   async authenticate(request, pathname) {
     const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
-    let charger = id && this.chargers.get(id);
-    if (request.headers['x-cpms-pi']) {
-      const device = await verifyPi(request.headers['x-cpms-pi'], 'ocpp', id);
-      // A charger the installer just plugged into the home's Pi: added to that Pi's home, so no
-      // one has to create it on the dashboard first. Reachable through the Pi only (no password).
-      if (!charger) charger = await this._addFromPi(id, device);
-      // A Pi may only stand in for chargers of its own home
-      if (device.homeId !== charger.homeId) throw httpError(401, 'this Pi belongs to another home');
-      charger.viaPi = device.serial;
-      return charger;
-    }
+    const charger = id && this.chargers.get(id);
     if (!charger) throw httpError(404, 'unknown charge point');
-    charger.viaPi = null;
     const m = /^Basic (.+)$/i.exec(request.headers.authorization || '');
     if (!m) throw httpError(401, 'Basic Auth required');
     const decoded = Buffer.from(m[1], 'base64').toString('utf8');
@@ -128,16 +113,6 @@ class OcppHub extends EventEmitter {
     // OCPP 1.6 Security Profile: the username is the charge point identity
     if (user !== id || !hash || !checkPassword(pass, hash)) throw httpError(401, 'wrong charge point credentials');
     return charger;
-  }
-
-  async _addFromPi(id, device) {
-    if (!/^[A-Za-z0-9._-]{1,48}$/.test(id)) throw httpError(400, 'charger id: 1-48 letters, digits, dot, dash or underscore');
-    const inHome = [...this.chargers.values()].filter(c => c.homeId === device.homeId).length;
-    if (inHome >= MAX_CHARGERS_FROM_PI) throw httpError(403, `this home already has ${inHome} chargers; add more on the dashboard`);
-    await chargersDb.create({ id, homeId: device.homeId, name: id, maxKw: config.defaultChargerMaxKw, passwordHash: null });
-    await this.reload(id);
-    this.log(`charger ${id} added to home ${device.homeId} by Pi ${device.serial}`);
-    return this.chargers.get(id);
   }
 
   attach(ws, charger, request) {
@@ -228,6 +203,7 @@ class OcppHub extends EventEmitter {
     this._emitCharger(charger);
 
     if (action === 'BootNotification') {
+      this.sendSafetyMax(charger.id);
       // Many chargers keep limits only in RAM: send back what the user set
       setTimeout(() => this._restoreProfiles(charger).catch(err => this.log(`restore ${charger.id}: ${err.message}`)), 2000);
       this.emit('boot', this.view(charger));
@@ -582,6 +558,16 @@ class OcppHub extends EventEmitter {
         }
       }
     }
+  }
+
+  // The safety maximum: the charger never draws more than its Max kW (its circuit), whatever
+  // else is set. ChargePointMaxProfile id 1, in amps for its phases; a saved manual maximum
+  // (ocpp.set_max_current, never above this) replaces it right after, when restored.
+  sendSafetyMax(chargerId) {
+    const c = this.chargers.get(chargerId);
+    if (!c || c.connectionState !== 'connected') return;
+    const phases = c.phases || 3;
+    this.send(c.id, 'SetChargingProfile', maxCurrentPayload(ampsFor(c.maxKw, phases), phases), { requestedBy: 'safety-max', auto: true });
   }
 
   async _restoreProfiles(charger) {

@@ -9,13 +9,14 @@ const chargers   = require('../db/chargers');
 const sessionsDb = require('../db/sessions');
 const tags       = require('../db/tags');
 const profiles   = require('../db/profiles');
-const devices    = require('../db/devices');
 const users      = require('../db/users');
 const ocppDb     = require('../db/ocpp');
 const { audit }  = require('../db/misc');
 const P          = require('../ocpp/profiles');
 const { applyLimit } = require('../ocpp/limits');
-const { hashPassword, newPassword } = require('../auth/crypto');
+const { hashPassword, newPassword, randomToken, sha256 } = require('../auth/crypto');
+const apiKeys    = require('../db/apiKeys');
+const { API_KEY_PREFIX } = require('../auth/sessions');
 const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson } = require('../auth/access');
 const { wrap, intParam, optionalString, httpError } = require('./util');
 
@@ -26,6 +27,13 @@ module.exports = function homeRoutes(ctx) {
   const { hub, solar } = ctx;
 
   // ------------------------------------------------------------- helpers
+
+  // The phases a charger is wired for: 1 or 3 (undefined: not given)
+  function phasesParam(v) {
+    if (v === undefined || v === null || v === '') return undefined;
+    if (![1, 3].includes(Number(v))) throw httpError(400, 'phases must be 1 or 3');
+    return Number(v);
+  }
 
   async function loadHome(req) {
     const id = intParam(req.params.homeId, 'home id');
@@ -72,10 +80,7 @@ module.exports = function homeRoutes(ctx) {
   }));
 
   r.get('/homes/:homeId', wrap(async (req, res) => {
-    const home = await loadHome(req);
-    const [pi] = await devices.list({ homeIds: [home.id], status: 'approved' });
-    const p = pi && ctx.remote ? ctx.remote.presence(pi.serial) : null;
-    res.json({ ...home, pi: pi ? { serial: pi.serial, name: pi.name, online: p ? p.online : null, since: p?.since || null } : null });
+    res.json(await loadHome(req));
   }));
 
   // The Lee number belongs to one home only
@@ -125,26 +130,20 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ok: true });
   }));
 
-  // Every visible home with its chargers, Pi and latest activity, for the fleet view
+  // Every visible home with its chargers and latest activity, for the fleet view
   r.get('/fleet', wrap(async (req, res) => {
     const scope = homeScope(req.user);
-    const [homeRows, pis, last] = await Promise.all([
-      homes.list(scope), devices.list({ homeIds: scope, status: 'approved' }), sessionsDb.lastPerCharger(scope),
-    ]);
+    const [homeRows, last] = await Promise.all([homes.list(scope), sessionsDb.lastPerCharger(scope)]);
     const tag = ownTag(req.user);
     res.json({
-      remote: ctx.remote ? ctx.remote.state() : 'off',
       homes: homeRows.map(h => {
         const list = hub.list([h.id]).map(c => {
           const s = last.get(c.id);
           return { ...c, lastSession: s && (!tag || s.idTag === tag) ? s : null };
         });
-        const pi = pis.find(d => d.homeId === h.id);
-        const p = pi && ctx.remote ? ctx.remote.presence(pi.serial) : null;
         return {
           ...h,
           chargers: list,
-          pi: pi ? { serial: pi.serial, name: pi.name, online: p ? p.online : null, since: p?.since || null } : null,
           online: list.filter(c => c.connectionState === 'connected').length,
           faults: list.filter(c => c.status === 'fault').length,
           charging: list.filter(c => c.status === 'active').length,
@@ -169,6 +168,30 @@ module.exports = function homeRoutes(ctx) {
     res.json(hub.view(loadCharger(req)));
   }));
 
+  // Chargers that connected with an unknown ID, waiting for approval (ocpp/pending.js)
+  r.get('/pending-chargers', requirePermission('chargers.manage'), wrap(async (req, res) => {
+    res.json(await ctx.pending.list());
+  }));
+
+  // Into a home: it keeps the password it already uses and is accepted when it reconnects
+  r.post('/pending-chargers/:chargerId/approve', requirePermission('chargers.manage'), wrap(async (req, res) => {
+    const b = req.body || {};
+    const homeId = intParam(b.homeId, 'homeId');
+    assertHome(req.user, homeId);
+    if (!(await homes.get(homeId))) throw httpError(400, 'unknown home');
+    const maxKw = b.maxKw === undefined ? ctx.defaultMaxKw : Number(b.maxKw);
+    if (!(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
+    const charger = await ctx.pending.approve(req.params.chargerId, homeId, { name: optionalString(b.name, 80, 'name'), maxKw, phases: phasesParam(b.phases) ?? 3 });
+    await audit(req.user.username, 'charger.approved', { id: charger.id }, homeId);
+    res.status(201).json(charger);
+  }));
+
+  r.post('/pending-chargers/:chargerId/reject', requirePermission('chargers.manage'), wrap(async (req, res) => {
+    await ctx.pending.reject(req.params.chargerId);
+    await audit(req.user.username, 'charger.rejected', { id: req.params.chargerId });
+    res.json({ ok: true });
+  }));
+
   // The password is shown once; the charger is configured with it (Basic Auth)
   r.post('/chargers', requirePermission('chargers.manage'), wrap(async (req, res) => {
     const b = req.body || {};
@@ -178,8 +201,9 @@ module.exports = function homeRoutes(ctx) {
     if (!(await homes.get(homeId))) throw httpError(400, 'unknown home');
     const maxKw = b.maxKw === undefined ? ctx.defaultMaxKw : Number(b.maxKw);
     if (!(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
+    const phases = phasesParam(b.phases) ?? 3;
     const password = newPassword();
-    await chargers.create({ id, homeId, name: optionalString(b.name, 80, 'name') || id, maxKw, passwordHash: hashPassword(password) });
+    await chargers.create({ id, homeId, name: optionalString(b.name, 80, 'name') || id, maxKw, phases, passwordHash: hashPassword(password) });
     await hub.reload(id);
     await audit(req.user.username, 'charger.created', { id }, homeId);
     res.status(201).json({ charger: hub.view(hub.get(id)), password, url: `${ctx.ocppUrl}/${id}` });
@@ -192,8 +216,11 @@ module.exports = function homeRoutes(ctx) {
     if (maxKw !== undefined && !(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
     const homeId = b.homeId === undefined ? undefined : intParam(b.homeId, 'homeId');
     if (homeId !== undefined && !(await homes.get(homeId))) throw httpError(400, 'unknown home');
-    await chargers.update(c.id, { name: optionalString(b.name, 80, 'name') || undefined, maxKw, homeId });
+    const phases = phasesParam(b.phases);
+    await chargers.update(c.id, { name: optionalString(b.name, 80, 'name') || undefined, maxKw, phases, homeId });
     await hub.reload(c.id);
+    // A new safety maximum goes to the charger now, not at its next boot
+    if (maxKw !== undefined || phases !== undefined) hub.sendSafetyMax(c.id);
     await audit(req.user.username, 'charger.updated', b, homeId ?? c.homeId);
     res.json(hub.view(hub.get(c.id)));
   }));
@@ -422,6 +449,74 @@ module.exports = function homeRoutes(ctx) {
     const home = await loadHome(req);
     await audit(req.user.username, 'solar.cleared', {}, home.id);
     res.json(await solar.clear(home.id));
+  }));
+
+  // ------------------------------------------------------------- site load management
+
+  r.get('/homes/:homeId/load', requirePermission('load.view'), wrap(async (req, res) => {
+    res.json({ ...ctx.load.get((await loadHome(req)).id), fusionSolar: ctx.fusion.status() });
+  }));
+
+  // FusionSolar grid meters the company account can see, to pick one for a home
+  r.get('/fusionsolar/meters', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
+    if (!ctx.fusion.enabled()) throw httpError(503, 'FusionSolar is not set up on this server (FUSIONSOLAR_URL, FUSIONSOLAR_USER, FUSIONSOLAR_SYSTEM_CODE)');
+    try {
+      res.json(await ctx.fusion.meters());
+    } catch (err) {
+      throw httpError(502, `FusionSolar: ${err.message}`);
+    }
+  }));
+
+  r.post('/homes/:homeId/load', requirePermission('load.manage'), wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const result = await ctx.load.update(home.id, req.body || {});
+    await audit(req.user.username, 'load.updated', req.body || {}, home.id);
+    res.json(result);
+  }));
+
+  // A building meter reading: from the dashboard (typed in), or pushed by a gateway or a script
+  // that reads the inverter's API, with a meter key. Body: the site total, chargers included, as
+  // kw or watts; when it was measured as at (ISO time or Unix seconds), or minutesAgo; default now.
+  r.post('/homes/:homeId/load/reading', requirePermission('load.reading'), wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const b = req.body || {};
+    const kw = b.kw !== undefined ? b.kw : b.watts !== undefined ? Number(b.watts) / 1000 : undefined;
+    if (kw === undefined) throw httpError(400, 'send kw or watts: the site total, chargers included');
+    const at = b.at !== undefined ? (typeof b.at === 'number' ? b.at * 1000 : Date.parse(b.at))
+      : Date.now() - (Number(b.minutesAgo) || 0) * 60_000;
+    const result = ctx.load.addReading(home.id, kw, at);
+    // A meter key learns nothing about the chargers
+    res.json(req.user.apiKey ? { ok: true, at: new Date(at).toISOString(), mode: result.status.mode } : result);
+  }));
+
+  // Meter keys: for a gateway or script that sends this home's meter readings, and nothing else
+  const meterKeys = async homeId => (await apiKeys.list())
+    .filter(k => k.scope === 'meter' && !k.revokedAt && k.homes?.length === 1 && Number(k.homes[0]) === homeId)
+    .map(({ id, name, prefix, createdBy, createdAt, lastUsedAt }) => ({ id, name, prefix, createdBy, createdAt, lastUsedAt }));
+
+  r.get('/homes/:homeId/load/keys', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
+    res.json(await meterKeys((await loadHome(req)).id));
+  }));
+
+  r.post('/homes/:homeId/load/keys', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const name = String(req.body?.name ?? '').trim() || `meter ${home.name}`.slice(0, 60);
+    if (name.length > 60) throw httpError(400, 'name: at most 60 characters');
+    const key = `${API_KEY_PREFIX}${randomToken()}`;
+    const made = await apiKeys.create({
+      name, prefix: key.slice(0, 12), keyHash: sha256(key), scope: 'meter', homes: [home.id], createdBy: req.user.username,
+    });
+    await audit(req.user.username, 'load.meter_key_created', { id: made.id, name }, home.id);
+    res.status(201).json({ id: made.id, name, key });   // shown once
+  }));
+
+  r.delete('/homes/:homeId/load/keys/:keyId', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
+    const home = await loadHome(req);
+    const id = intParam(req.params.keyId, 'key id');
+    if (!(await meterKeys(home.id)).some(k => Number(k.id) === id)) throw httpError(404, 'unknown meter key');
+    await apiKeys.revoke(id);
+    await audit(req.user.username, 'load.meter_key_revoked', { id }, home.id);
+    res.json({ ok: true });
   }));
 
   return r;

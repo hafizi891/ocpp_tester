@@ -12,11 +12,12 @@ const { userForToken } = require('./auth/sessions');
 const { canSeeHome, homeScope, ownCardOnly } = require('./auth/access');
 const { can } = require('./auth/permissions');
 
-function attachLive(io, { hub, remote, log }) {
+function attachLive(io, { hub, log }) {
   io.use((socket, next) => {
     userForToken(String(socket.handshake.auth?.token || ''))
       .then(user => {
         if (!user) return next(new Error('sign in again'));
+        if (user.role === 'meter') return next(new Error('a meter key can only send meter readings'));
         socket.data.user = user;
         socket.data.token = String(socket.handshake.auth.token);
         next();
@@ -51,7 +52,6 @@ function attachLive(io, { hub, remote, log }) {
   hub.on('session', s => io.to('staff').to(`homeall:${s.homeId}`).to(`tag:${s.homeId}:${s.idTag}`).emit('session', s));
   hub.on('command', c => io.to('staff').to(`homeall:${c.homeId}`).emit('command', c));
   hub.on('message', m => io.to(`cp:${m.chargePointId}`).emit('message', m));
-  if (remote) remote.on('presence', (serial, p) => io.to('staff').emit('pi', { serial, ...p }));
 
   // Sessions end (logout, expiry, password reset, role change): drop sockets that no longer match
   const timer = setInterval(async () => {

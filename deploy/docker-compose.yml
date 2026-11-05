@@ -1,7 +1,6 @@
 # CPMS on one server, behind the host's nginx (ports 80 and 443, see nginx/cpms.conf):
 #   https://DOMAIN/          dashboard and API
-#   wss://DOMAIN/ocpp/<id>   chargers (or the Pi proxy)
-#   wss://DOMAIN/mqtt        Pis' remote link (MQTT over WebSocket)
+#   wss://DOMAIN/ocpp/<id>   chargers
 # The containers listen on 127.0.0.1 only, so nothing but nginx can reach them.
 # Start: cp .env.example .env, fill it in, then docker compose up -d --build
 
@@ -22,12 +21,6 @@ services:
       DATABASE_URL: postgres://cpms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/cpms
       BOOTSTRAP_ADMIN: ${BOOTSTRAP_ADMIN:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-      MQTT_URL: mqtt://mosquitto:1883
-      MQTT_USERNAME: cpms
-      MQTT_PASSWORD: ${MQTT_CPMS_PASSWORD:?set MQTT_CPMS_PASSWORD}
-      MQTT_PUBLIC_URL: wss://${DOMAIN}/mqtt
-      MQTT_PI_USERNAME: pi
-      MQTT_PI_PASSWORD: ${MQTT_PI_PASSWORD:?set MQTT_PI_PASSWORD}
       # Optional outgoing email; empty SMTP_HOST = off
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -35,20 +28,14 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Optional VPN for IT: approved Pis get a single-use Headscale key; empty HEADSCALE_URL = off
-      HEADSCALE_URL: ${HEADSCALE_URL:-}
-      HEADSCALE_API_KEY: ${HEADSCALE_API_KEY:-}
-      HEADSCALE_USER_ID: ${HEADSCALE_USER_ID:-1}
-      HEADSCALE_TAG: ${HEADSCALE_TAG:-tag:customer-pi}
-      # Web terminal for super admins: the server SSHes to Pis over the VPN as this account
-      PI_SSH_USER: ${PI_SSH_USER:-pi}
-    volumes:
-      - cpms_data:/data
+      # Optional: building meter readings from Huawei FusionSolar (Northbound account); empty URL = off
+      FUSIONSOLAR_URL: ${FUSIONSOLAR_URL:-}
+      FUSIONSOLAR_USER: ${FUSIONSOLAR_USER:-}
+      FUSIONSOLAR_SYSTEM_CODE: ${FUSIONSOLAR_SYSTEM_CODE:-}
+      FUSIONSOLAR_POLL_S: ${FUSIONSOLAR_POLL_S:-300}
     depends_on:
       postgres:
         condition: service_healthy
-      mosquitto:
-        condition: service_started
 
   postgres:
     image: postgres:16-alpine
@@ -65,21 +52,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # Accounts are made from .env at every start: cpms (the server) and pi (all Pis)
-  mosquitto:
-    image: eclipse-mosquitto:2
-    restart: unless-stopped
-    environment:
-      MQTT_CPMS_PASSWORD: ${MQTT_CPMS_PASSWORD}
-      MQTT_PI_PASSWORD: ${MQTT_PI_PASSWORD}
-    entrypoint: ["/bin/sh", "/mosquitto/config/start.sh"]
-    ports:
-      - "127.0.0.1:${MQTT_WS_LOCAL_PORT:-9001}:9001"
-    volumes:
-      - ./mosquitto:/mosquitto/config:ro
-      - mqtt_data:/mosquitto/data
-
-  # Every night: database dump and a copy of the signing key, 14 days kept in ./backups
+  # Every night: database dump, 14 days kept in ./backups
   backup:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -90,12 +63,9 @@ services:
     volumes:
       - ./backup.sh:/scripts/backup.sh:ro
       - ./backups:/backups
-      - cpms_data:/cpms-data:ro
     depends_on:
       postgres:
         condition: service_healthy
 
 volumes:
-  cpms_data:
   pg_data:
-  mqtt_data:

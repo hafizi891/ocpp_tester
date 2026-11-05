@@ -4,7 +4,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
 const { io } = require('socket.io-client');
 const { startServer, until, sleep } = require('./helpers');
 const { SimCharger } = require('../tools/sim-charger');
@@ -54,7 +53,9 @@ test('chargers need the right Basic Auth credentials', async () => {
   const tryConnect = opts => new SimCharger({ url: srv.ocppUrl, ...opts }).connect({ boot: false }).then(s => s.close().then(() => 200), e => e.status);
   assert.equal(await tryConnect({ id: 'A1', password: 'wrong' }), 401);
   assert.equal(await tryConnect({ id: 'A1' }), 401);
-  assert.equal(await tryConnect({ id: 'NOPE', password: pwA1 }), 404);
+  // An unknown ID is let in on hold for approval (pending.test.js), not as a charger
+  assert.equal(await tryConnect({ id: 'NOPE', password: pwA1 }), 200);
+  assert.equal((await srv.api('GET', '/api/chargers/NOPE', undefined, admin)).status, 404);
   // The username must be the charger's own identity
   const other = new SimCharger({ url: srv.ocppUrl, id: 'B1', password: pwA1 });
   assert.equal(await other.connect({ boot: false }).then(() => 200, e => e.status), 401);
@@ -161,12 +162,15 @@ test('a limit saved on one charger is re-sent only to that charger after it rebo
   await simB1.close();
   await simB1.connect();
   await sleep(2600);
-  assert.equal(simB1.received.filter(x => x.action === 'SetChargingProfile').length, 0);
+  // Every boot gets the safety maximum (ChargePointMaxProfile); no other charger's session limit
+  const notSafety = x => x.action === 'SetChargingProfile' && x.payload.csChargingProfiles.chargingProfilePurpose !== 'ChargePointMaxProfile';
+  assert.equal(simB1.received.filter(notSafety).length, 0);
 
   simA1.received.length = 0;
   await simA1.close();
   await simA1.connect();
-  const p = await simA1.waitFor('SetChargingProfile', 5000);
+  await until(() => simA1.received.some(notSafety), { timeout: 5000 });
+  const p = simA1.received.find(notSafety).payload;
   assert.equal(p.csChargingProfiles.chargingProfileId, 10);
   // 3.7 kW single-phase = 16.1 A (sent in amps: a real charger ignored W limits)
   assert.equal(p.csChargingProfiles.chargingSchedule.chargingRateUnit, 'A');
@@ -274,59 +278,18 @@ test('live updates reach only the sockets allowed to see them', async () => {
   drvB.close();
 });
 
-test('app pass is signed by the server key and lists only reachable Pis', async () => {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]);
-  void privateKey;
-  const r = await srv.api('POST', '/api/pass', { app_key: raw.toString('base64') }, driverA);
-  assert.equal(r.status, 200, JSON.stringify(r.data));
-  const pass = JSON.parse(Buffer.from(r.data.pass, 'base64'));
-  assert.equal(pass.role, 'driver');
-  assert.equal(pass.id_tag, 'TAG-A');
-  assert.deepEqual(pass.chargers, []);
-
-  // Verify with the public key the Pis get in backend.env
-  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
-  const pub = /BLE_WIFI_BACKEND_PUBKEY="([^"]+)"/.exec(env)[1];
-  const pt = Buffer.from(pub, 'base64');
-  const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pt.subarray(1, 33).toString('base64url'), y: pt.subarray(33).toString('base64url') }, format: 'jwk' });
-  assert.ok(crypto.verify('sha256', Buffer.from(r.data.pass, 'base64'), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(r.data.signature, 'base64')));
-});
-
-test('a Pi registers, an admin approves it into a home, and the apps reach the home by its serial', async () => {
-  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
-  const token = /BLE_WIFI_REGISTER_TOKEN="([^"]+)"/.exec(env)[1];
-  const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
-  const register = (tok, body) => fetch(`${srv.base}/api/devices/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify(body),
-  });
-  assert.equal((await register('wrong', { serial: 'PI0001', public_key: raw })).status, 401);
-  assert.equal((await register(token, { serial: 'PI0001', public_key: raw, name: 'CP-0001' })).status, 201);
-  assert.equal((await register(token, { serial: 'PI0001', public_key: raw, name: 'CP-0001' })).status, 200);
-
-  // Pending Pis are not reachable
-  assert.equal((await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverA)).status, 403);
-  const ok = await srv.api('POST', '/api/devices/PI0001/approve', { homeId: homeA.id }, admin);
-  assert.deepEqual(ok.data.approved, ['PI0001']);
-
+test('the apps reach each home by its code; Pi endpoints and Pi commands are gone', async () => {
   const sites = (await srv.api('GET', '/api/sites', undefined, driverA)).data.sites;
-  assert.deepEqual(sites.map(s => s.serial), ['PI0001']);
-  const r = await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverA);
-  assert.equal(r.data.ok, true);
-  assert.equal((await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'driver.status' }, driverB)).status, 403);
-  // Pi commands need the MQTT link, which is off in this test
-  const pi = await srv.api('POST', '/api/sites/PI0001/commands', { cmd: 'pi.health' }, admin);
-  assert.equal(pi.status, 503);
-
-  // The driver's pass now lists that Pi
-  const { publicKey: k2 } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const j2 = k2.export({ format: 'jwk' });
-  const raw2 = Buffer.concat([Buffer.from([4]), Buffer.from(j2.x, 'base64url'), Buffer.from(j2.y, 'base64url')]).toString('base64');
-  const pass = await srv.api('POST', '/api/pass', { app_key: raw2 }, driverA);
-  assert.deepEqual(pass.data.devices.map(d => d.serial), ['PI0001']);
+  assert.deepEqual(sites.map(s => s.serial), [homeA.code]);
+  assert.deepEqual(sites[0].chargers.map(c => c.id), ['A1']);
+  for (const name of ['pi.health', 'wifi.scan', 'load.status']) {
+    const r = await cmd(admin, homeA, { cmd: name });
+    assert.equal(r.data.ok, false);
+    assert.match(r.data.msg, /unknown cmd/);
+  }
+  for (const [method, url] of [['POST', '/api/pass'], ['POST', '/api/devices/register'], ['GET', '/api/devices'], ['GET', '/api/pi/auth-list']]) {
+    assert.equal((await srv.api(method, url, method === 'GET' ? undefined : {}, admin)).status, 404, url);
+  }
 });
 
 test('login locks after repeated wrong passwords, and logout ends the session', async () => {
@@ -338,68 +301,34 @@ test('login locks after repeated wrong passwords, and logout ends the session', 
   assert.equal((await srv.api('GET', '/api/me', undefined, t)).status, 401);
 });
 
-test('a removed charger is disconnected and can no longer connect', async () => {
+test('a removed charger is disconnected and only comes back on hold, waiting for approval', async () => {
   const extra = await srv.api('POST', '/api/chargers', { id: 'TMP1', homeId: homeB.id }, admin);
   const sim = new SimCharger({ url: srv.ocppUrl, id: 'TMP1', password: extra.data.password });
   await sim.connect();
   const closed = new Promise(r => sim.once('close', r));
   assert.equal((await srv.api('DELETE', '/api/chargers/TMP1', undefined, admin)).status, 200);
   await closed;
-  assert.equal(await new SimCharger({ url: srv.ocppUrl, id: 'TMP1', password: extra.data.password }).connect().then(() => 200, e => e.status), 404);
+  const again = new SimCharger({ url: srv.ocppUrl, id: 'TMP1', password: extra.data.password });
+  await again.connect({ boot: false });
+  assert.equal((await again.call('BootNotification', { chargePointVendor: 'SimVendor', chargePointModel: 'SIM-100' })).status, 'Pending');
+  assert.equal((await srv.api('GET', '/api/chargers/TMP1', undefined, admin)).status, 404);
+  await again.close();
   // A home with chargers cannot be deleted
   assert.equal((await srv.api('DELETE', `/api/homes/${homeB.id}`, undefined, admin)).status, 409);
 });
 
-test('a Pi proxy can connect for its own home\'s chargers only, signed with its device key', async () => {
+test('a charger connects only with its own password; a Pi header lets nothing in', async () => {
   const WebSocket = require('ws');
-  // A Pi with its own key, registered and approved into home A
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
-  const env = (await srv.api('GET', '/api/setup', undefined, admin)).data.backendEnv;
-  const regToken = /BLE_WIFI_REGISTER_TOKEN="([^"]+)"/.exec(env)[1];
-  await fetch(`${srv.base}/api/devices/register`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regToken}` },
-    body: JSON.stringify({ serial: 'PROXYPI1', public_key: raw, name: 'CP-PX' }) });
-  await srv.api('POST', '/api/devices/PROXYPI1/approve', { homeId: homeA.id }, admin);
-  await srv.api('POST', '/api/chargers', { id: 'A9', homeId: homeA.id }, admin);
-
-  const header = (purpose, subject, { ts = Math.floor(Date.now() / 1000), key = privateKey } = {}) =>
-    `v1 PROXYPI1 ${ts} ${crypto.sign('sha256', Buffer.from(`cpms-pi-v1|${purpose}|PROXYPI1|${ts}|${subject}`), key).toString('base64')}`;
-  const tryConnect = (id, value) => new Promise(resolve => {
-    const ws = new WebSocket(`${srv.ocppUrl}/${id}`, ['ocpp1.6'], { headers: { 'X-CPMS-Pi': value } });
+  const tryConnect = (id, headers) => new Promise(resolve => {
+    const ws = new WebSocket(`${srv.ocppUrl}/${id}`, ['ocpp1.6'], { headers });
     ws.on('open', () => { ws.close(); resolve(200); });
     ws.on('unexpected-response', (req, res) => resolve(res.statusCode));
     ws.on('error', () => resolve(0));
   });
-
-  assert.equal(await tryConnect('A9', header('ocpp', 'A9')), 200);
-  await until(async () => (await srv.api('GET', '/api/chargers/A9', undefined, admin)).data.connectionState === 'disconnected');
-  // Another home's charger, a signature for another charger, an old signature, someone else's key
-  assert.equal(await tryConnect('B1', header('ocpp', 'B1')), 401);
-  assert.equal(await tryConnect('A9', header('ocpp', 'A1')), 401);
-  assert.equal(await tryConnect('A9', header('ocpp', 'A9', { ts: Math.floor(Date.now() / 1000) - 3600 })), 401);
-  const stranger = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
-  assert.equal(await tryConnect('A9', header('ocpp', 'A9', { key: stranger })), 401);
-
-  // A charger the installer just plugged in: added to the Pi's home on its first connect,
-  // but never for a bad signature, and never without a Pi
-  assert.equal(await tryConnect('NEWCP', header('ocpp', 'NEWCP', { key: stranger })), 401);
+  assert.equal(await tryConnect('A1', { 'X-CPMS-Pi': 'v1 PI0001 0 x' }), 401);
+  // An unknown ID is only held for approval, whatever it sends
+  assert.equal(await tryConnect('NEWCP', { 'X-CPMS-Pi': 'v1 PI0001 0 x' }), 200);
   assert.equal((await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).status, 404);
-  assert.equal(await tryConnect('NEWCP2', 'x'), 401);
-  assert.equal(await new SimCharger({ url: srv.ocppUrl, id: 'NEWCP3', password: 'x' }).connect().then(() => 200, e => e.status), 404);
-  assert.equal(await tryConnect('NEWCP', header('ocpp', 'NEWCP')), 200);
-  const added = (await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).data;
-  assert.equal(added.homeId, homeA.id);
-  assert.equal(added.hasPassword, false);
-  await until(async () => (await srv.api('GET', '/api/chargers/NEWCP', undefined, admin)).data.connectionState === 'disconnected');
-  assert.equal((await srv.api('DELETE', '/api/chargers/NEWCP', undefined, admin)).status, 200);
-
-  // The card list for offline use: only this Pi's home
-  const list = await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('auth-list', '') } }).then(r => r.json());
-  assert.equal(list.homeId, homeA.id);
-  assert.ok(list.driverTags.includes('TAG-A') && !list.driverTags.includes('TAG-B'));
-  assert.ok(list.chargers.includes('A9') && !list.chargers.includes('B1'));
-  assert.equal((await fetch(`${srv.base}/api/pi/auth-list`, { headers: { 'X-CPMS-Pi': header('ocpp', '') } })).status, 401);
 });
 
 test('roles: staff, technician and viewer each get only their part', async () => {
@@ -437,21 +366,8 @@ test('roles: staff, technician and viewer each get only their part', async () =>
   assert.equal((await srv.api('PUT', `/api/homes/${homeA.id}/id-tags/X1`, { status: 'Accepted' }, tech)).status, 403);
   // A technician sees every session of the assigned home, not only their own card's
   assert.ok((await srv.api('GET', `/api/sessions?homeId=${homeA.id}`, undefined, tech)).data.some(s => s.idTag === 'TAG-A'));
-  // The Pi only knows admin / read / driver: a technician's pass says admin. On site it opens any
-  // Pi (no list), and carries every approved Pi's key so the app can check the Pi is genuine;
-  // remote access above stays limited to their homes
-  const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64');
-  const pass = await srv.api('POST', '/api/pass', { app_key: raw }, tech);
-  assert.equal(JSON.parse(Buffer.from(pass.data.pass, 'base64')).role, 'admin');
-  assert.equal(JSON.parse(Buffer.from(pass.data.pass, 'base64')).chargers, undefined);
-  assert.ok(pass.data.devices.some(d => d.serial === 'PI0001'));
-  assert.ok(pass.data.devices.every(d => d.status === 'approved' || d.status === 'pending'));
 
-  // Viewer: sees, cannot change; its pass is read-only on the Pi
-  const viewerPass = await srv.api('POST', '/api/pass', { app_key: raw }, reader);
-  assert.equal(JSON.parse(Buffer.from(viewerPass.data.pass, 'base64')).role, 'read');
+  // Viewer: sees, cannot change
   assert.equal((await srv.api('PATCH', `/api/homes/${homeA.id}`, { name: 'x' }, reader)).status, 403);
 
   // The account lists its role and permissions, for the dashboard to show the right controls

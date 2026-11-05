@@ -3,12 +3,13 @@ import { api } from '../api';
 import { useLiveEvent, useResource, useTick } from '../hooks';
 import { chargerState, Empty, ErrorBox, fmtAgo, fmtKw, fmtKwh, Loading, StateMark } from '../ui';
 import { HomeForm } from './HomeForm';
+import PendingChargers from './PendingChargers';
 import { can } from '../perm';
 
 // The fleet: which homes need someone to look at them. Faults and offline chargers first.
 
 function needsAttention(h) {
-  return h.chargers.some(c => c.status === 'fault' || c.connectionState !== 'connected') || h.pi?.online === false;
+  return h.chargers.some(c => c.status === 'fault' || c.connectionState !== 'connected');
 }
 
 // The whole fleet at a glance, above the list
@@ -33,7 +34,6 @@ function HomeRow({ home }) {
   const offline = home.chargers.filter(c => c.connectionState !== 'connected');
   if (faults.length) problems.push(`${faults.length} charger${faults.length > 1 ? 's' : ''} with a fault`);
   if (offline.length) problems.push(`${offline.length} charger${offline.length > 1 ? 's' : ''} offline`);
-  if (home.pi?.online === false) problems.push(`Pi offline since ${fmtAgo(home.pi.since)}`);
 
   return (
     <li className="home-row">
@@ -80,9 +80,6 @@ export default function Fleet({ user }) {
       ...h, chargers: h.chargers.some(x => x.id === c.id) ? h.chargers.map(x => (x.id === c.id ? { ...x, ...c } : x)) : [...h.chargers, c],
     })),
   }));
-  useLiveEvent('pi', p => fleet.setData(d => d && {
-    ...d, homes: d.homes.map(h => (h.pi?.serial === p.serial ? { ...h, pi: { ...h.pi, online: p.online, since: p.since } } : h)),
-  }));
 
   // A driver with one home goes straight to it
   useEffect(() => {
@@ -94,7 +91,7 @@ export default function Fleet({ user }) {
 
   const q = filter.trim().toLowerCase();
   const homes = fleet.data.homes.filter(h => !q || h.name.toLowerCase().includes(q) || h.address.toLowerCase().includes(q)
-    || h.chargers.some(c => c.id.toLowerCase().includes(q)) || (h.pi?.serial || '').toLowerCase().includes(q));
+    || h.chargers.some(c => c.id.toLowerCase().includes(q)));
   const attention = homes.filter(h => h.chargers.length && needsAttention(h));
   const unset = homes.filter(h => !h.chargers.length);
   const fine = homes.filter(h => h.chargers.length && !needsAttention(h));
@@ -109,7 +106,7 @@ export default function Fleet({ user }) {
         </div>
         <div className="page-tools">
           {total > 6 && (
-            <input className="search" type="search" placeholder="Find a home, charger or Pi" aria-label="Find a home, charger or Pi" value={filter} onChange={e => setFilter(e.target.value)} />
+            <input className="search" type="search" placeholder="Find a home or charger" aria-label="Find a home or charger" value={filter} onChange={e => setFilter(e.target.value)} />
           )}
           {can(user, 'homes.manage') && <button className="btn btn-primary" onClick={() => setAdding(true)}>Add home</button>}
         </div>
@@ -117,10 +114,12 @@ export default function Fleet({ user }) {
 
       {user.role !== 'driver' && <Summary homes={fleet.data.homes} attention={fleet.data.homes.filter(h => h.chargers.length && needsAttention(h)).length} />}
 
+      {can(user, 'chargers.manage') && <PendingChargers homes={fleet.data.homes} onApproved={() => fleet.reload()} />}
+
       {total === 0 && (
         user.role === 'driver'
           ? <Empty title="Your account is not linked to a home yet">Ask the operator to link your account to your home.</Empty>
-          : <Empty title="No homes yet">{can(user, 'homes.manage') ? 'Add the first home, then add its charger or approve its Pi.' : 'No home is assigned to your account yet.'}</Empty>
+          : <Empty title="No homes yet">{can(user, 'homes.manage') ? 'Add the first home, then add its charger.' : 'No home is assigned to your account yet.'}</Empty>
       )}
       {total > 0 && homes.length === 0 && <Empty title={`Nothing matches "${filter}"`} />}
 
