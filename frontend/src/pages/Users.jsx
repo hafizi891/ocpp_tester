@@ -77,7 +77,8 @@ export default function Users({ user: me }) {
   const [removing, setRemoving] = useState(null);
   const [run, busy] = useAction();
 
-  if (users.error && !users.data) return <ErrorBox error={users.error} retry={users.reload} />;
+  // Any of the three failing shows its error with a retry, never an endless "Loading"
+  for (const r of [users, homes, roles]) if (r.error && !r.data) return <ErrorBox error={r.error} retry={r.reload} />;
   if (!users.data || !homes.data || !roles.data) return <Loading what="users" />;
   const homeNames = ids => ids.map(id => homes.data.find(h => h.id === id)?.name).filter(Boolean).join(', ');
   const manages = role => Boolean(roles.data.find(r => r.role === role)?.canManage);

@@ -29,6 +29,15 @@ function DayBars({ days, span }) {
         <span>highest day {fmtKwh(max)} kWh</span>
         <span>today</span>
       </figcaption>
+      {/* The bars' tooltips need a mouse: the same numbers, readable by tap, keyboard and screen readers */}
+      <details className="bars-days">
+        <summary>Each day</summary>
+        <ul>
+          {series.filter(s => s.kwh > 0).reverse().map(s => (
+            <li key={s.key}><span>{s.d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>{fmtKwh(s.kwh)} kWh</span></li>
+          ))}
+        </ul>
+      </details>
     </figure>
   );
 }
@@ -39,17 +48,20 @@ export default function Energy({ home, user }) {
   const energy = useResource(() => api(`/homes/${home.id}/energy?days=${span}`), [home.id, span]);
 
   if (stats.error && !stats.data) return <ErrorBox error={stats.error} retry={stats.reload} />;
-  if (!stats.data || !energy.data) return <Loading what="energy" />;
+  if (!stats.data) return <Loading what="energy" />;
   const s = stats.data;
-  const total = energy.data.days.reduce((t, d) => t + d.kwh, 0);
-  const cost = energy.data.days.reduce((t, d) => t + d.amount, 0);
+  // The per-day figures load on their own (and again for each period): their error or loading
+  // shows in the chart area, never as a stuck page
+  const days = energy.data?.days || null;
+  const total = days ? days.reduce((t, d) => t + d.kwh, 0) : null;
+  const cost = days ? days.reduce((t, d) => t + d.amount, 0) : null;
   const own = user.role === 'driver' ? ' (your card)' : '';
 
   return (
     <section className="stack-lg">
       <dl className="figures">
         <div><dt>Today{own}</dt><dd><span className="meter">{fmtKwh(s.totalKwhToday)}</span> kWh<span className="quiet"> · {fmtRm(s.costToday)}</span></dd></div>
-        <div><dt>Last {span} days{own}</dt><dd><span className="meter">{fmtKwh(total)}</span> kWh<span className="quiet"> · {fmtRm(cost)}</span></dd></div>
+        <div><dt>Last {span} days{own}</dt><dd>{days ? <><span className="meter">{fmtKwh(total)}</span> kWh<span className="quiet"> · {fmtRm(cost)}</span></> : <span className="quiet">{energy.error ? 'not available' : 'loading'}</span>}</dd></div>
         <div><dt>All time{own}</dt><dd><span className="meter">{fmtKwh(s.totalKwhAllTime)}</span> kWh<span className="quiet"> · {fmtRm(s.costAllTime)}</span></dd></div>
       </dl>
       <p className="hint">Costs are estimates at RM {Number(home.tariffPerKwh).toFixed(2)} per kWh, the rate set for this home. They are not a bill.</p>
@@ -64,9 +76,10 @@ export default function Energy({ home, user }) {
           </div>
         </div>
         {energy.error && <ErrorBox error={energy.error} retry={energy.reload} />}
-        {energy.data.days.length === 0
-          ? <Empty title={`No charging in the last ${span} days`} />
-          : <DayBars days={energy.data.days} span={span} />}
+        {!days ? (!energy.error && <Loading what="energy per day" />)
+          : days.length === 0
+            ? <Empty title={`No charging in the last ${span} days`} />
+            : <DayBars days={days} span={span} />}
       </div>
     </section>
   );

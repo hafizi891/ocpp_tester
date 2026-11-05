@@ -198,6 +198,7 @@ export default function Charger({ id, user }) {
   }, [user.role, charger.data]);
 
   if (charger.error && !charger.data) return <ErrorBox error={charger.error} retry={charger.reload} />;
+  if (home.error && !home.data) return <ErrorBox error={home.error} retry={home.reload} />;
   if (!charger.data || !home.data) return <Loading what="charger" />;
   const c = charger.data;
   const st = chargerState(c);

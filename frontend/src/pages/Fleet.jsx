@@ -20,10 +20,11 @@ function Summary({ homes, attention }) {
   const kw = charging.reduce((sum, c) => sum + (Number(c.kw) || 0), 0);
   return (
     <dl className="kpis">
-      <div className="kpi"><dt>Homes</dt><dd className="kpi-value">{homes.length}</dd></div>
+      {/* Needs attention first: it is the figure staff act on */}
+      <div className={`kpi${attention ? ' kpi-alert' : ''}`}><dt>Needs attention</dt><dd className="kpi-value">{attention}</dd></div>
       <div className="kpi"><dt>Chargers online</dt><dd className="kpi-value">{online}<span className="kpi-of"> / {chargers.length}</span></dd></div>
       <div className="kpi kpi-grid"><dt>Charging now</dt><dd className="kpi-value">{charging.length}</dd><dd className="kpi-sub">{fmtKw(kw)} kW total</dd></div>
-      <div className={`kpi${attention ? ' kpi-alert' : ''}`}><dt>Needs attention</dt><dd className="kpi-value">{attention}</dd></div>
+      <div className="kpi"><dt>Homes</dt><dd className="kpi-value">{homes.length}</dd></div>
     </dl>
   );
 }

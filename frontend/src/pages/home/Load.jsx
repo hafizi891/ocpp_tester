@@ -44,6 +44,9 @@ function MeterKeys({ home }) {
           </div>
         </div>
       )}
+      {keys.error && !keys.data && <ErrorBox error={keys.error} retry={keys.reload} />}
+      {!keys.data && !keys.error && <Loading what="meter keys" />}
+      {keys.data?.length === 0 && <p className="quiet">No meter keys yet.</p>}
       {keys.data?.length > 0 && (
         <ul className="stack">
           {keys.data.map(k => (
@@ -87,8 +90,8 @@ function FusionMeter({ v, setF, fusionSolar }) {
         </ul>
       ) : <p className="quiet">The account sees no grid meter or power sensor.</p>)}
       <div className="row-3">
-        <Field label="Device type">{id => <select id={id} value={v.fusionDevTypeId} onChange={set('fusionDevTypeId')}><option value="17">17 grid meter</option><option value="47">47 power sensor</option></select>}</Field>
-        <Field label="active_power unit">{id => <select id={id} value={v.fusionUnit} onChange={set('fusionUnit')}><option value="W">W</option><option value="kW">kW</option></select>}</Field>
+        <Field label="Device type">{id => <select id={id} value={v.fusionDevTypeId} onChange={set('fusionDevTypeId')}><option value="17">Grid meter (type 17)</option><option value="47">Power sensor (type 47)</option></select>}</Field>
+        <Field label="Unit of the meter's power reading" hint="Huawei says kW; many meters send W">{id => <select id={id} value={v.fusionUnit} onChange={set('fusionUnit')}><option value="W">W</option><option value="kW">kW</option></select>}</Field>
         <Field label="Positive means">{id => <select id={id} value={String(v.fusionExportPositive)} onChange={set('fusionExportPositive')}><option value="true">Export to grid (Huawei)</option><option value="false">Import from grid</option></select>}</Field>
       </div>
       <p className="hint">Check once against the meter: while the house draws from the grid, "grid import" above must be positive.</p>
@@ -136,7 +139,7 @@ export default function Load({ home, user }) {
 
   return (
     <section className="stack-lg">
-      <div className={`solar-now${config.enabled ? ' solar-on' : ''}`}>
+      <div className={`solar-now${config.enabled ? ' limit-on' : ''}`}>
         <p className="solar-label">{config.enabled ? `Site limit ${fmtKw(config.siteLimitKw)} kW · ${MODE[status.mode] || status.mode}` : 'Site limit is off'}</p>
         {config.enabled && status.lastRun && (
           <>
@@ -151,14 +154,14 @@ export default function Load({ home, user }) {
               {config.fusionMeterId && (
                 <div><dt>FusionSolar meter</dt><dd>{!status.fusion ? 'no reading yet'
                   : status.fusion.error ? <span className="form-error">{status.fusion.error}</span>
-                    : <>active_power {status.fusion.raw} {config.fusionUnit} → grid import {fmtKw(status.fusion.kw)} kW <span className="quiet">({fmtAgo(status.fusion.at)})</span></>}</dd></div>
+                    : <>meter reads {status.fusion.raw} {config.fusionUnit}, so grid import is {fmtKw(status.fusion.kw)} kW <span className="quiet">({fmtAgo(status.fusion.at)})</span></>}</dd></div>
               )}
             </dl>
             {status.chargers?.length > 0 && (
               <ul className="stack">
                 {status.chargers.map(c => (
                   <li key={c.id}>
-                    <span className="mono">{c.id}</span>: limit {fmtKw(c.limitKw)} kW
+                    {c.name}{c.name !== c.id && <span className="quiet"> ({c.id})</span>}: limit {fmtKw(c.limitKw)} kW
                     <span className="quiet">{c.paused ? ' · paused, not enough spare power' : c.charging ? ` · drawing ${fmtKw(c.nowKw)} kW` : ' · no car charging'}</span>
                   </li>
                 ))}

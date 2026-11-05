@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
-import { Confirm, useAction, useToast } from '../../ui';
+import { Confirm, ErrorBox, useAction, useToast } from '../../ui';
 import { can } from '../../perm';
 
 // The code homeowners type in the EV Charging app to make their own account for this home.
@@ -13,6 +13,8 @@ export default function JoinCode({ home, user }) {
   const toast = useToast();
   const manage = can(user, 'homes.manage');
 
+  // Loading: nothing yet (it is a small band); a failure says so instead of the band silently missing
+  if (code.error && !code.data) return <ErrorBox error={code.error} retry={code.reload} />;
   if (!code.data) return null;
   const value = code.data.joinCode;
   const change = async off => {

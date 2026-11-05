@@ -89,8 +89,9 @@ export default function CarProfiles({ home, user }) {
     : r.running?.startsWith('refused') ? '; the session charging now refused it, so it applies from the next session' : '');
   const apply = p => {
     const chargerId = target[p.id] || chargers.data?.[0]?.id;
+    const name = chargers.data?.find(c => c.id === chargerId)?.name || chargerId;
     return run(() => api(`/homes/${home.id}/car-profiles/${p.id}/apply`, { method: 'POST', body: { chargerId } }),
-      r => (r.reply?.status === 'Accepted' ? `${chargerId} now uses "${p.name}"${nowText(r)}` : `${chargerId} answered ${r.reply?.status || 'without a status'}`));
+      r => (r.reply?.status === 'Accepted' ? `${name} now uses "${p.name}"${nowText(r)}` : `${name} answered ${r.reply?.status || 'without a status'}`));
   };
 
   async function remove() {
@@ -106,6 +107,9 @@ export default function CarProfiles({ home, user }) {
     <section className="stack">
       <p className="hint">A profile sets the charging power and, if wanted, the hours the car may charge. Applying it replaces the charger's current session limit; the charger keeps it after a restart.</p>
       {admin && <div className="actions-left"><button className="btn" onClick={() => setEditing({})}>Add profile</button></div>}
+      {/* Why Apply may be unavailable: say it instead of a greyed-out button with no reason */}
+      {canApply && chargers.error && !chargers.data && <ErrorBox error={chargers.error} retry={chargers.reload} />}
+      {canApply && chargers.data?.length === 0 && profiles.data.length > 0 && <p className="hint">This home has no charger yet, so a profile cannot be applied.</p>}
       {profiles.data.length === 0 ? (
         <Empty title="No car profiles yet">{admin ? 'Add one for each car, for example with off-peak hours.' : 'An admin adds them.'}</Empty>
       ) : (

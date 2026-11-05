@@ -254,7 +254,7 @@ class LoadManager {
       h.sent.set(c.id, kw);
       // Sent every round, even unchanged: it expires after three rounds
       this.hub.send(c.id, 'SetChargingProfile', maxPayload(LIMIT_PROFILE_ID, 2, kw, phasesOf(c), this.intervalS * 3), { requestedBy: 'load', auto: true });
-      chargers.push({ id: c.id, limitKw: kw, nowKw: Number(c.kw) || 0, charging: Boolean(car), paused: Boolean(car) && kw < car.minKw });
+      chargers.push({ id: c.id, name: c.name || c.id, limitKw: kw, nowKw: Number(c.kw) || 0, charging: Boolean(car), paused: Boolean(car) && kw < car.minKw });
     }
     for (const id of h.sent.keys()) if (!online.some(c => c.id === id)) h.sent.delete(id);
 

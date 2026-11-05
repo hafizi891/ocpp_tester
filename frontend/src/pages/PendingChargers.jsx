@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { useLiveEvent, useResource } from '../hooks';
-import { Confirm, Dialog, Field, fmtAgo, useAction } from '../ui';
+import { Confirm, Dialog, ErrorBox, Field, fmtAgo, useAction } from '../ui';
 
 // Chargers that connected with an ID SolGrid does not know. They wait on hold (not charging) until
 // someone approves them into a home; they keep the OCPP password they already use.
@@ -12,10 +12,12 @@ export default function PendingChargers({ homes, onApproved }) {
   const [run, busy] = useAction();
   useLiveEvent('pending', () => list.reload());
 
+  // Nothing waiting (or still loading): no panel. A failed check says so, or new chargers would go unseen
+  if (list.error && !list.data) return <ErrorBox error={list.error} retry={list.reload} />;
   if (!list.data?.length) return null;
   return (
     <section aria-labelledby="h-pending" className="stack">
-      <h2 id="h-pending" className="section-title section-alert">New chargers waiting ({list.data.length})</h2>
+      <h2 id="h-pending" className="section-title">New chargers waiting ({list.data.length})</h2>
       <ul className="home-list">
         {list.data.map(p => (
           <li key={p.id} className="home-row">
