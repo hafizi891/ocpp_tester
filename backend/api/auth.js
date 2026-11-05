@@ -49,5 +49,24 @@ module.exports = function authRoutes({ cardSync }) {
     res.json({ user: await users.get(req.user.username) });
   }));
 
+  // Kept for the apps released before the Pi was dropped: they fetch a "pass" (once for Bluetooth to
+  // the Pi) straight after signing in, and a failure here fails the sign-in. Same reply shape, with
+  // no Pis listed and no signature, since no Pi checks it any more.
+  // shortcut: remove once every phone runs an app version that no longer calls /api/pass.
+  const APP_ROLE = { superadmin: 'admin', staff: 'admin', technician: 'admin', viewer: 'read', driver: 'driver' };
+  r.post('/pass', requireUser, requirePerson, (req, res) => {
+    const now = Math.floor(Date.now() / 1000);
+    const role = APP_ROLE[req.user.role] || 'read';
+    const pass = { v: 2, installer: req.user.username, role, iat: now, exp: now + 48 * 3600, ...(req.user.idTag ? { id_tag: req.user.idTag } : {}) };
+    res.json({
+      pass: Buffer.from(JSON.stringify(pass)).toString('base64'),
+      signature: '',
+      installer: req.user.username,
+      role,
+      expires_at: new Date(pass.exp * 1000).toISOString(),
+      devices: [],
+    });
+  });
+
   return r;
 };

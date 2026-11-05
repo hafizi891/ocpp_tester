@@ -199,6 +199,8 @@ test('a session limit reaches the session charging now, in amps, and never goes 
   const start = await cmd(driverA, homeA, { cmd: 'driver.start', charge_point: 'A1' });
   assert.equal(start.data.ok, true, start.data.msg);
   await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'charging_you');
+  // The simulator learns its transaction ID from the server's answer, a moment after the server knows it
+  await until(() => simA1.transactionId);
   const tx = simA1.transactionId;
   assert.ok(tx, 'the charger started a transaction');
   r = await cmd(admin, homeA, { cmd: 'ocpp.set_limit', charge_point: 'A1', kw: 6.9, phases: 3 });
@@ -287,9 +289,21 @@ test('the apps reach each home by its code; Pi endpoints and Pi commands are gon
     assert.equal(r.data.ok, false);
     assert.match(r.data.msg, /unknown cmd/);
   }
-  for (const [method, url] of [['POST', '/api/pass'], ['POST', '/api/devices/register'], ['GET', '/api/devices'], ['GET', '/api/pi/auth-list']]) {
+  for (const [method, url] of [['POST', '/api/devices/register'], ['GET', '/api/devices'], ['GET', '/api/pi/auth-list']]) {
     assert.equal((await srv.api(method, url, method === 'GET' ? undefined : {}, admin)).status, 404, url);
   }
+});
+
+test('apps released before the Pi was dropped still sign in: /api/pass answers in the old shape, with no Pis', async () => {
+  // charger_core's InstallerPass.fromJson reads pass, signature, installer, role, expires_at, devices
+  const r = await srv.api('POST', '/api/pass', { app_key: 'ignored' }, driverA);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(Object.keys(r.data).sort(), ['devices', 'expires_at', 'installer', 'pass', 'role', 'signature']);
+  assert.deepEqual(r.data.devices, []);
+  assert.equal(r.data.role, 'driver');
+  assert.ok(!Number.isNaN(Date.parse(r.data.expires_at)));
+  assert.equal(JSON.parse(Buffer.from(r.data.pass, 'base64')).id_tag, 'TAG-A', 'the driver app reads its card from the pass');
+  assert.equal((await srv.api('POST', '/api/pass', {})).status, 401);
 });
 
 test('login locks after repeated wrong passwords, and logout ends the session', async () => {
@@ -436,6 +450,8 @@ test('solar reaches the session charging now, in amps, and pauses under 6 A per 
   const start = await cmd(driverA, homeA, { cmd: 'driver.start', charge_point: 'A1' });
   assert.equal(start.data.ok, true, start.data.msg);
   await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'charging_you');
+  // The simulator learns its transaction ID from the server's answer, a moment after the server knows it
+  await until(() => simA1.transactionId);
   const tx = simA1.transactionId;
   const profiles = () => simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
 
