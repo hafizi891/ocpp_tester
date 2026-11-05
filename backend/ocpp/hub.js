@@ -28,6 +28,16 @@ const { checkPassword, httpError } = require('../auth/crypto');
 const INFLIGHT_TIMEOUT_MS = (config.commandReplyTimeoutS + 5) * 1000;
 const ACTIVE_STATUSES = new Set(['Charging', 'SuspendedEV', 'SuspendedEVSE']);
 
+// The charger ID in /ocpp/<id>. '' when the path holds a malformed %-escape (e.g. /ocpp/%FF): from
+// the internet, so it must never throw (an exception here once took the whole server down)
+function chargerIdFromPath(pathname) {
+  try {
+    return decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 class OcppHub extends EventEmitter {
   constructor({ log = console.log } = {}) {
     super();
@@ -100,7 +110,7 @@ class OcppHub extends EventEmitter {
 
   // Checks the upgrade request. Returns the charger, or throws httpError(401/404).
   async authenticate(request, pathname) {
-    const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
+    const id = chargerIdFromPath(pathname);
     const charger = id && this.chargers.get(id);
     if (!charger) throw httpError(404, 'unknown charge point');
     const m = /^Basic (.+)$/i.exec(request.headers.authorization || '');
@@ -618,4 +628,4 @@ function publicCommand(c) {
   return rest;
 }
 
-module.exports = { OcppHub };
+module.exports = { OcppHub, chargerIdFromPath };

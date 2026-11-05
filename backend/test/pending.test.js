@@ -49,6 +49,18 @@ test('an unknown charger waits on hold, then is approved with the password it al
   await again.close();
 });
 
+test('a malformed %-escape in the charger ID is refused and does not stop the server', async () => {
+  const WebSocket = require('ws');
+  const tryPath = path => new Promise(resolve => {
+    const ws = new WebSocket(`${srv.ocppUrl}/${path}`, ['ocpp1.6'], { headers: { Authorization: `Basic ${Buffer.from('x:y').toString('base64')}` } });
+    ws.on('open', () => { ws.close(); resolve(200); });
+    ws.on('unexpected-response', (req, res) => resolve(res.statusCode));
+    ws.on('error', () => resolve(0));
+  });
+  for (const bad of ['%FF', '%C3%28', '%E0%A4%A']) assert.equal(await tryPath(bad), 404, bad);
+  assert.equal((await fetch(`${srv.base}/api/health`)).status, 200, 'server still up');
+});
+
 test('no password: cannot be approved until the charger has one; a second password is flagged', async () => {
   const { sim } = await held('NOPW');
   const r = await srv.api('POST', '/api/pending-chargers/NOPW/approve', { homeId: home.id }, admin);

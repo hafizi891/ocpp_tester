@@ -25,7 +25,7 @@ const emailCodes = require('./db/emailCodes');
 const sessions = require('./auth/sessions');
 const { hashPassword, newPassword } = require('./auth/crypto');
 const { requireUser } = require('./auth/access');
-const { OcppHub }      = require('./ocpp/hub');
+const { OcppHub, chargerIdFromPath } = require('./ocpp/hub');
 const { SolarManager } = require('./ocpp/solar');
 const { LoadManager }  = require('./ocpp/loadManager');
 const { PendingChargers } = require('./ocpp/pending');
@@ -151,14 +151,20 @@ async function main() {
       .then(charger => ocppServer.handleUpgrade(request, socket, head, ws => hub.attach(ws, charger, request)))
       .catch(async err => {
         // An unknown ID waits on hold for staff to approve it (ocpp/pending.js)
-        const id = decodeURIComponent(pathname.replace(/^\/ocpp\/?/, '').split('/')[0] || '').trim();
-        if (err.status === 404 && await pending.admit(request, id).catch(() => false)) {
+        const id = chargerIdFromPath(pathname);
+        if (err.status === 404 && id && await pending.admit(request, id).catch(() => false)) {
           return ocppServer.handleUpgrade(request, socket, head, ws => pending.attach(ws, id));
         }
         const status = err.status === 404 ? '404 Not Found' : err.status === 401 ? '401 Unauthorized' : '500 Internal Server Error';
         const who = request.headers['x-forwarded-for'] || request.socket.remoteAddress;
         log(`OCPP refused ${pathname} from ${who}: ${err.message}`);
         socket.end(`HTTP/1.1 ${status}\r\n${err.status === 401 ? 'WWW-Authenticate: Basic realm="ocpp"\r\n' : ''}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+      })
+      // Last guard: anything unexpected while handling one connection closes that connection only.
+      // An unhandled rejection here would stop the whole process (Node 22).
+      .catch(err => {
+        log(`OCPP upgrade ${pathname}: ${err.message}`);
+        socket.destroy();
       });
   });
 
