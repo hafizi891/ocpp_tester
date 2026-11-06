@@ -54,7 +54,6 @@ export default function PendingChargers({ homes, onApproved }) {
 function Approve({ charger, homes, onClose, onDone }) {
   const [homeId, setHomeId] = useState('');
   const [newHome, setNewHome] = useState({ name: '', leeNumber: '', address: '' });
-  const [name, setName] = useState('');
   const [maxKw, setMaxKw] = useState('');
   const [phases, setPhases] = useState('3');
   const [run, busy] = useAction();
@@ -65,10 +64,10 @@ function Approve({ charger, homes, onClose, onDone }) {
       let target = Number(homeId);
       if (homeId === 'new') target = (await api('/homes', { method: 'POST', body: newHome })).id;
       return api(`/pending-chargers/${encodeURIComponent(charger.id)}/approve`, {
-        method: 'POST', body: { homeId: target, name: name || undefined, phases: Number(phases), ...(maxKw ? { maxKw: Number(maxKw) } : {}) },
+        method: 'POST', body: { homeId: target, phases: Number(phases), ...(maxKw ? { maxKw: Number(maxKw) } : {}) },
       });
     }, `${charger.id} approved: it connects again in a moment`);
-    if (r) { setHomeId(''); setName(''); setMaxKw(''); setNewHome({ name: '', leeNumber: '', address: '' }); onDone(r); }
+    if (r) { setHomeId(''); setMaxKw(''); setNewHome({ name: '', leeNumber: '', address: '' }); onDone(r); }
   }
 
   return (
@@ -90,7 +89,6 @@ function Approve({ charger, homes, onClose, onDone }) {
           </div>
         )}
         <div className="row-2">
-          <Field label="Charger name (optional)">{id => <input id={id} value={name} onChange={e => setName(e.target.value)} placeholder={charger?.id} />}</Field>
           <Field label="Max kW (optional)" hint="Its circuit breaker: a hard limit on the charger">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={maxKw} onChange={e => setMaxKw(e.target.value)} />}</Field>
         </div>
         <Field label="Wired for">{id => <select id={id} value={phases} onChange={e => setPhases(e.target.value)}><option value="1">1 phase</option><option value="3">3 phases</option></select>}</Field>

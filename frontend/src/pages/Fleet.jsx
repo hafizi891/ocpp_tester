@@ -42,7 +42,7 @@ function OneCharger({ c }) {
           {st.key === 'charging' ? <span className="meter">{st.detail}</span> : st.detail}
           {last && st.key !== 'charging' && <span className="quiet">{st.detail ? '. ' : ''}Last charge {fmtAgo(last.startedAt)}, {fmtKwh(last.energyKwh)} kWh</span>}
         </span>
-        <span className="tiny">{c.name}</span>
+        <span className="tiny mono">{c.id}</span>
       </span>
     </a>
   );
@@ -75,7 +75,7 @@ function HomeRow({ home }) {
             return (
               <li key={c.id}>
                 <a className="charger-chip" href={`#/chargers/${encodeURIComponent(c.id)}`}>
-                  <span className="chip-name">{c.name}</span>
+                  <span className="chip-name mono">{c.id}</span>
                   <StateMark state={st} />
                   <span className="chip-detail">
                     {st.key === 'charging' ? <span className="meter">{st.detail}</span> : st.detail}

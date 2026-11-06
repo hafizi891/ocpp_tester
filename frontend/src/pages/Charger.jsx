@@ -77,14 +77,14 @@ function Controls({ c, home, session, canRestart }) {
 function ChargerSettings({ c, onChanged }) {
   const [run, busy] = useAction();
   const [editing, setEditing] = useState(false);
-  const [f, setF] = useState({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) });
+  const [f, setF] = useState({ maxKw: String(c.maxKw), phases: String(c.phases || 3) });
   const [newPassword, setNewPassword] = useState(null);
   const [askPassword, setAskPassword] = useState(false);
   const [removing, setRemoving] = useState(false);
 
   async function save(e) {
     e.preventDefault();
-    const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { name: f.name.trim(), maxKw: Number(f.maxKw), phases: Number(f.phases) } }), 'Charger saved');
+    const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { maxKw: Number(f.maxKw), phases: Number(f.phases) } }), 'Charger saved');
     if (r) { setEditing(false); onChanged(r); }
   }
 
@@ -92,7 +92,7 @@ function ChargerSettings({ c, onChanged }) {
     <section className="panel" aria-labelledby="h-settings">
       <div className="panel-head">
         <h2 id="h-settings" className="section-title">Setup</h2>
-        <button className="btn btn-small" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) }); setEditing(true); }}>Edit</button>
+        <button className="btn btn-small" onClick={() => { setF({ maxKw: String(c.maxKw), phases: String(c.phases || 3) }); setEditing(true); }}>Edit</button>
       </div>
       <dl className="facts-grid">
         <div><dt>Max power (hard limit)</dt><dd>{fmtKw(c.maxKw)} kW</dd></div>
@@ -109,7 +109,6 @@ function ChargerSettings({ c, onChanged }) {
 
       <Dialog title="Charger settings" open={editing} onClose={() => setEditing(false)}>
         <form className="stack" onSubmit={save}>
-          <Field label="Name">{id => <input id={id} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} required maxLength={80} />}</Field>
           <div className="row-2">
             <Field label="Maximum power (kW)" hint="The most this charger may ever draw (its circuit breaker). Sent to the charger as a hard limit at every start.">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={e => setF({ ...f, maxKw: e.target.value })} required />}</Field>
             <Field label="Wired for">{id => <select id={id} value={f.phases} onChange={e => setF({ ...f, phases: e.target.value })}><option value="1">1 phase</option><option value="3">3 phases</option></select>}</Field>
@@ -142,7 +141,7 @@ function ChargerSettings({ c, onChanged }) {
         )}
       </Dialog>
 
-      <Confirm open={removing} title={`Remove ${c.name}?`} confirmLabel="Remove charger" danger busy={busy}
+      <Confirm open={removing} title={`Remove charger ${c.id}?`} confirmLabel="Remove charger" danger busy={busy}
         onClose={() => setRemoving(false)}
         onConfirm={async () => {
           const r = await run(() => api(`/chargers/${encodeURIComponent(c.id)}`, { method: 'DELETE' }), 'Charger removed');
@@ -278,9 +277,9 @@ export default function Charger({ id, user }) {
       <div className="page-head">
         <div>
           <a className="crumb" href={`#/homes/${home.data.id}`}>{home.data.name}</a>
-          <h1>{c.name}</h1>
+          <h1 className="mono">{c.id}</h1>
           <p className="quiet">
-            {[`ID ${c.id}`, c.vendor && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`].filter(Boolean).join(' · ')}
+            {[c.vendor && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`].filter(Boolean).join(' · ')}
           </p>
         </div>
         <StateMark state={st} />

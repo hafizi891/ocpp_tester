@@ -44,7 +44,7 @@ function Status({ config, status, admin }) {
             <div><dt>Safe floor per charger</dt><dd>{fmtKw(status.floorKw)} kW</dd></div>
           </dl>
           {status.chargers?.length === 1 && (
-            <p className="quiet">{status.chargers[0].name} may draw up to {fmtKw(status.chargers[0].limitKw)} kW now{status.chargers[0].paused ? ': paused, not enough spare power' : status.chargers[0].charging ? `, and is drawing ${fmtKw(status.chargers[0].nowKw)} kW` : ', no car charging'}.</p>
+            <p className="quiet">Charger {status.chargers[0].id} may draw up to {fmtKw(status.chargers[0].limitKw)} kW now{status.chargers[0].paused ? ': paused, not enough spare power' : status.chargers[0].charging ? `, and is drawing ${fmtKw(status.chargers[0].nowKw)} kW` : ', no car charging'}.</p>
           )}
           {status.chargers?.length > 1 && (
             <div className="table-wrap">
@@ -53,7 +53,7 @@ function Status({ config, status, admin }) {
                 <tbody>
                   {status.chargers.map(c => (
                     <tr key={c.id}>
-                      <td>{c.name}{c.name !== c.id && <span className="quiet"> ({c.id})</span>}</td>
+                      <td className="mono">{c.id}</td>
                       <td className="num">{fmtKw(c.limitKw)} kW</td>
                       <td>{c.paused ? 'paused: not enough spare power' : c.charging ? `charging, ${fmtKw(c.nowKw)} kW` : 'no car charging'}</td>
                     </tr>

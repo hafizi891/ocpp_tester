@@ -18,7 +18,7 @@ function ChargerCard({ c, session, home, user, onChanged, wide = false }) {
   return (
     <article className={`charger-card charger-${st.key}${wide ? ' charger-card-wide' : ''}`}>
       <header className="charger-card-head">
-        <h3>{driver ? c.name : <a href={`#/chargers/${encodeURIComponent(c.id)}`}>{c.name}</a>}</h3>
+        <h3 className="mono">{driver ? c.id : <a href={`#/chargers/${encodeURIComponent(c.id)}`}>{c.id}</a>}</h3>
         <StateMark state={st} />
       </header>
       <div className="charger-card-body">
@@ -54,15 +54,15 @@ function ChargerCard({ c, session, home, user, onChanged, wide = false }) {
 }
 
 function AddCharger({ home, open, onClose, onAdded }) {
-  const [f, setF] = useState({ id: '', name: '', maxKw: '7.4', phases: '1' });
+  const [f, setF] = useState({ id: '', maxKw: '7.4', phases: '1' });
   const [created, setCreated] = useState(null);
   const [run, busy] = useAction();
   const set = k => e => setF(x => ({ ...x, [k]: e.target.value }));
-  const close = () => { setCreated(null); setF({ id: '', name: '', maxKw: '7.4', phases: '1' }); onClose(); };
+  const close = () => { setCreated(null); setF({ id: '', maxKw: '7.4', phases: '1' }); onClose(); };
 
   async function submit(e) {
     e.preventDefault();
-    const r = await run(() => api('/chargers', { method: 'POST', body: { id: f.id.trim(), name: f.name.trim() || undefined, maxKw: Number(f.maxKw), phases: Number(f.phases), homeId: home.id } }));
+    const r = await run(() => api('/chargers', { method: 'POST', body: { id: f.id.trim(), maxKw: Number(f.maxKw), phases: Number(f.phases), homeId: home.id } }));
     if (r) { setCreated(r); onAdded(); }
   }
 
@@ -81,7 +81,6 @@ function AddCharger({ home, open, onClose, onAdded }) {
           <Field label="Charge point ID" hint="The OCPP identity: letters, digits, dot, dash, underscore. Usually the charger's serial number.">
             {id => <input id={id} value={f.id} onChange={set('id')} required pattern="[A-Za-z0-9._\-]{1,48}" maxLength={48} />}
           </Field>
-          <Field label="Name" hint="Shown to the owner, e.g. Porch or Garage">{id => <input id={id} value={f.name} onChange={set('name')} maxLength={80} />}</Field>
           <div className="row-2">
             <Field label="Maximum power (kW)" hint="The most this charger may ever draw (its circuit breaker). Sent to the charger as a hard limit at every start.">{id => <input id={id} type="number" min="1" max="350" step="0.1" value={f.maxKw} onChange={set('maxKw')} required />}</Field>
             <Field label="Wired for">{id => <select id={id} value={f.phases} onChange={set('phases')}><option value="1">1 phase</option><option value="3">3 phases</option></select>}</Field>

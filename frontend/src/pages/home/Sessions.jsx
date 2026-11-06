@@ -10,8 +10,6 @@ export default function Sessions({ home, user }) {
   const [limit, setLimit] = useState(50);
   const rows = useResource(() => api(`/sessions?homeId=${home.id}&limit=${limit}`), [home.id, limit]);
   // Charger names for the table; until they load (or if they cannot) the ID stands in
-  const chargers = useResource(() => api(`/chargers?homeId=${home.id}`), [home.id]);
-  const chargerName = id => chargers.data?.find(c => c.id === id)?.name || id;
   const [closing, setClosing] = useState(null);
   const [run, busy] = useAction();
   const staff = user.role !== 'driver';
@@ -54,7 +52,7 @@ export default function Sessions({ home, user }) {
             {rows.data.map(s => (
               <tr key={s.id}>
                 <td>{fmtDateTime(s.startedAt)}</td>
-                <td>{chargerName(s.chargerId)}</td>
+                <td className="mono">{s.chargerId}</td>
                 {staff && <td>{s.user !== s.idTag ? `${s.user} (${s.idTag})` : s.idTag || '-'}</td>}
                 <td className="num meter">{fmtKwh(s.energyKwh)}</td>
                 <td className="num">{fmtRm(s.amount)}</td>

@@ -89,7 +89,7 @@ export default function CarProfiles({ home, user }) {
     : r.running?.startsWith('refused') ? '; the session charging now refused it, so it applies from the next session' : '');
   const apply = p => {
     const chargerId = target[p.id] || chargers.data?.[0]?.id;
-    const name = chargers.data?.find(c => c.id === chargerId)?.name || chargerId;
+    const name = `Charger ${chargerId}`;
     return run(() => api(`/homes/${home.id}/car-profiles/${p.id}/apply`, { method: 'POST', body: { chargerId } }),
       r => (r.reply?.status === 'Accepted' ? `${name} now uses "${p.name}"${nowText(r)}` : `${name} answered ${r.reply?.status || 'without a status'}`));
   };
@@ -126,7 +126,7 @@ export default function CarProfiles({ home, user }) {
                 <div className="row-actions">
                   {canApply && (chargers.data || []).length > 1 && (
                     <select aria-label={`Charger for ${p.name}`} value={target[p.id] || chargers.data[0].id} onChange={e => setTarget(t => ({ ...t, [p.id]: e.target.value }))}>
-                      {chargers.data.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      {chargers.data.map(c => <option key={c.id} value={c.id}>{c.id}</option>)}
                     </select>
                   )}
                   {canApply && <button className="btn btn-small" disabled={busy || !chargers.data?.length} onClick={() => apply(p)}>Apply</button>}
