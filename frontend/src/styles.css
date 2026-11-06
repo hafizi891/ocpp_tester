@@ -433,3 +433,12 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .charger-card .flow { margin: -4px 0 0; }
 .charger-now.charger-now-row { flex-direction: row; align-items: center; justify-content: flex-start; gap: 20px 32px; flex-wrap: wrap; }
 .charger-now-row .flow { flex: 0 0 200px; }
+
+/* ---------------------------------------------------------------- settings on the charger (ChargerConfig.jsx) */
+.config-row { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--border-soft); }
+.panel-sub > .config-row:first-of-type { border-top: 0; }
+.config-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 320px; min-width: 0; }
+.config-label { font-weight: 500; }
+.config-control { display: flex; align-items: center; gap: 10px; flex: 0 1 340px; justify-content: flex-end; }
+.config-control input:not([type]) { max-width: 260px; }
+.config-summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text-2); font-weight: 500; }

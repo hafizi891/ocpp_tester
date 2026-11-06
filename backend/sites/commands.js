@@ -556,7 +556,9 @@ async function run(ctx, req) {
     [result.msg, data] = await entry.fn(ctx, req);
     result.ok = true;
     if (entry.permission !== 'chargers.view' && !['driver.status', 'driver.history'].includes(name)) {
-      audit(ctx.user.username, name, { charge_point: req.charge_point || null }, ctx.home.id).catch(() => {});
+      // A changed charger setting records which one and its new value, not just that one changed
+      const detail = name === 'ocpp.set_config' ? { key: String(req.key ?? ''), value: String(req.value ?? '') } : {};
+      audit(ctx.user.username, name, { charge_point: req.charge_point || null, ...detail }, ctx.home.id).catch(() => {});
     }
   } catch (err) {
     if (!(err instanceof CommandError)) {

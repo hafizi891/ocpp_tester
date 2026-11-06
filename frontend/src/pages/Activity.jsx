@@ -69,7 +69,7 @@ const SENTENCES = {
   'ocpp.reset': d => `Restarted the charger${on(d)}`,
   'ocpp.unlock': d => `Unlocked the connector${on(d)}`,
   'ocpp.availability': d => `Changed availability${on(d)}`,
-  'ocpp.set_config': d => `Changed a charger setting${on(d)}`,
+  'ocpp.set_config': d => (d.key ? `Set ${d.key} to ${d.value === '' ? '(empty)' : d.value}${on(d)}` : `Changed a charger setting${on(d)}`),
   'ocpp.set_limit': d => `Set a charging limit${on(d)}`,
   'ocpp.set_max_current': d => `Set the maximum current${on(d)}`,
   'ocpp.clear_limit': d => `Cleared a charging limit${on(d)}`,

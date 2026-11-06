@@ -374,6 +374,9 @@ test('roles: staff, technician and viewer each get only their part', async () =>
   assert.equal((await cmd(tech, homeB, { cmd: 'ocpp.overview' })).status, 403);
   r = await cmd(tech, homeA, { cmd: 'ocpp.set_config', charge_point: 'A1', key: 'HeartbeatInterval', value: '60' });
   assert.equal(r.data.ok, true, r.data.msg);
+  // The activity log says which setting changed and to what
+  await until(async () => (await srv.api('GET', `/api/audit?homeId=${homeA.id}&limit=5`, undefined, admin)).data
+    .some(a => a.action === 'ocpp.set_config' && a.detail.key === 'HeartbeatInterval' && a.detail.value === '60'));
   assert.equal((await srv.api('POST', '/api/homes', { name: 'nope' }, tech)).status, 403);
   assert.equal((await srv.api('GET', '/api/users', undefined, tech)).status, 403);
   assert.ok((await srv.api('GET', `/api/homes/${homeA.id}/id-tags`, undefined, tech)).status === 200);

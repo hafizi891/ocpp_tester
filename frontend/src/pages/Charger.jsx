@@ -6,6 +6,7 @@ import {
   Loading, OneTimeSecret, StateMark, useAction,
 } from '../ui';
 import { can } from '../perm';
+import ChargerConfig from './ChargerConfig';
 
 // One charger: what it is doing now, the everyday controls, and its OCPP log.
 
@@ -250,6 +251,9 @@ export default function Charger({ id, user }) {
         {can(user, 'chargers.control') && <Controls c={c} home={home.data} session={session} canRestart={can(user, 'chargers.maintain')} />}
         {can(user, 'chargers.manage') && <ChargerSettings c={c} onChanged={charger.setData} />}
       </div>
+      {c.connectionState === 'connected' && can(user, 'chargers.view') && user.role !== 'driver' && (
+        <ChargerConfig c={c} home={home.data} canEdit={can(user, 'chargers.maintain')} />
+      )}
       {can(user, 'ocpp.log') && <OcppLog c={c} />}
     </div>
   );
