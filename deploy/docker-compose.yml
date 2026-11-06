@@ -28,11 +28,11 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Optional: building meter readings from Huawei FusionSolar (Northbound account); empty URL = off
-      FUSIONSOLAR_URL: ${FUSIONSOLAR_URL:-}
-      FUSIONSOLAR_USER: ${FUSIONSOLAR_USER:-}
-      FUSIONSOLAR_SYSTEM_CODE: ${FUSIONSOLAR_SYSTEM_CODE:-}
-      FUSIONSOLAR_POLL_S: ${FUSIONSOLAR_POLL_S:-300}
+      # Optional: smart meter readings through the company's api_solar (Huawei FusionSolar); empty URL = off
+      API_SOLAR_URL: ${API_SOLAR_URL:-}
+      API_SOLAR_EMAIL: ${API_SOLAR_EMAIL:-}
+      API_SOLAR_PASSWORD: ${API_SOLAR_PASSWORD:-}
+      API_SOLAR_POLL_S: ${API_SOLAR_POLL_S:-60}
     depends_on:
       postgres:
         condition: service_healthy

@@ -78,7 +78,7 @@ docker compose start cpms
 - **New chargers:** a charger that connects with an unknown ID waits on hold (BootNotification answered Pending) and shows on the Fleet page under "New chargers waiting". Approve it into a home and it keeps the OCPP password it already uses; reject it and the ID stays refused. A charger that sent no password cannot be approved.
 - **Safety maximum:** each charger's Max kW and phases are sent as a hard limit (ChargePointMaxProfile, in amps) at every boot and whenever they change. Site limits and manual maximums never go above it.
 - **Site limit (load management):** per home, on the Site limit tab. The chargers share what the building leaves under the site limit, minus a cushion sized from the building's worst 5-minute jump; down at once, up 1 kW per 30 s; every limit expires, leaving a safe floor if the server stops. The building meter comes from:
-  - **FusionSolar:** set `FUSIONSOLAR_*` in `.env`, then pick each home's grid meter ("Find meters");
+  - **Smart meter through api_solar:** set `API_SOLAR_*` in `.env` (an api_solar service account), then link each home to its FusionSolar station on the Site limit tab. Readings arrive every minute at the meter's own time. SolGrid never logs in to Huawei itself, so it cannot take the Northbound session from api_solar's sync;
   - **a gateway or script:** make a meter key on the tab and `POST /api/homes/<id>/load/reading` with `{"watts": 18500, "at": "<meter time>"}` (grid import, chargers included; negative while exporting). A meter key can do nothing else;
   - **typed in** on the tab, for testing.
 

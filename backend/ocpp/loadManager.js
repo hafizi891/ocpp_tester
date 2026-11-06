@@ -2,7 +2,7 @@
 
 // Site load management, one controller per home (docs: "Dynamic EV Charger Load Management over
 // OCPP"). The home has a fixed site limit. The chargers report their own power live (MeterValues);
-// the building meter is read late (FusionSolar, a gateway with a meter key, or typed in). So the
+// the building meter is read late (api_solar, a gateway with a meter key, or typed in). So the
 // only guess is the building's own load:
 //
 //   building  = meter total at its time - the chargers' power at that same time
@@ -24,8 +24,8 @@ const { httpError } = require('../auth/crypto');
 
 const DEFAULTS = {
   enabled: false, siteLimitKw: 0, fallbackKw: 6, minCushionKw: 2, staleAfterMin: 15,
-  // Read from FusionSolar (ocpp/fusionSolar.js) when fusionMeterId is set
-  fusionMeterId: '', fusionDevTypeId: 17, fusionUnit: 'W', fusionExportPositive: true,
+  // The home's FusionSolar station in api_solar, whose smart meter feeds the readings (ocpp/apiSolar.js)
+  apiSolarStation: '',
 };
 const FIELDS = Object.keys(DEFAULTS);
 const WINDOW_MS = 5 * 60_000;
@@ -147,22 +147,20 @@ class LoadManager {
     return {
       config: { ...h.cfg },
       status: {
-        ...h.status, fusion: h.fusion || null,
+        ...h.status, feed: h.feed || null,
         reading: last ? { kw: last.totalKw, buildingKw: last.kw, at: new Date(last.at).toISOString() } : null,
       },
     };
   }
 
-  // Homes switched on that read their meter from FusionSolar
-  fusionHomes() {
-    return [...this.homes].filter(([, h]) => h.cfg.enabled && h.cfg.fusionMeterId).map(([homeId, h]) => ({
-      homeId, meterId: h.cfg.fusionMeterId, devTypeId: h.cfg.fusionDevTypeId, unit: h.cfg.fusionUnit, exportPositive: h.cfg.fusionExportPositive,
-    }));
+  // Homes switched on that read their meter through api_solar
+  feedHomes() {
+    return [...this.homes].filter(([, h]) => h.cfg.enabled && h.cfg.apiSolarStation).map(([homeId, h]) => ({ homeId, stationCode: h.cfg.apiSolarStation }));
   }
 
-  // The last FusionSolar result for a home: { raw, kw } or { error }, shown on the dashboard
-  fusionResult(homeId, result) {
-    this._home(homeId).fusion = { ...result, at: new Date().toISOString() };
+  // The last api_solar result for a home: { raw, kw, meterAt } or { error }, shown on the dashboard
+  feedResult(homeId, result) {
+    this._home(homeId).feed = { ...result, at: new Date().toISOString() };
   }
 
   async update(homeId, partial) {
@@ -174,9 +172,7 @@ class LoadManager {
       next[k] = kind === 'boolean' ? Boolean(partial[k]) : kind === 'string' ? String(partial[k]).trim() : Number(partial[k]);
       if (kind === 'number' && !Number.isFinite(next[k])) throw httpError(400, `${k} must be a number`);
     }
-    if (next.fusionMeterId && !/^\d{1,20}$/.test(next.fusionMeterId)) throw httpError(400, 'FusionSolar meter: its device ID (digits)');
-    if (![17, 47].includes(next.fusionDevTypeId)) throw httpError(400, 'FusionSolar device type: 17 (grid meter) or 47 (power sensor)');
-    if (!['W', 'kW'].includes(next.fusionUnit)) throw httpError(400, "FusionSolar unit: 'W' or 'kW'");
+    if (next.apiSolarStation && !/^[A-Za-z0-9=_.:-]{1,64}$/.test(next.apiSolarStation)) throw httpError(400, 'station code: letters, digits and = _ . : - (e.g. NE=12345678)');
     if (next.enabled && !(next.siteLimitKw > 0 && next.siteLimitKw <= 10000)) throw httpError(400, 'site limit: more than 0 and at most 10000 kW');
     if (!(next.fallbackKw >= 0 && next.fallbackKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'fallback: 0 up to the site limit');
     if (!(next.minCushionKw >= 0 && next.minCushionKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'cushion: 0 up to the site limit');

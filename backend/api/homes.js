@@ -442,16 +442,16 @@ module.exports = function homeRoutes(ctx) {
   // ------------------------------------------------------------- site load management
 
   r.get('/homes/:homeId/load', requirePermission('load.view'), wrap(async (req, res) => {
-    res.json({ ...ctx.load.get((await loadHome(req)).id), fusionSolar: ctx.fusion.status() });
+    res.json({ ...ctx.load.get((await loadHome(req)).id), feed: ctx.feed.status() });
   }));
 
-  // FusionSolar grid meters the company account can see, to pick one for a home
-  r.get('/fusionsolar/meters', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
-    if (!ctx.fusion.enabled()) throw httpError(503, 'FusionSolar is not set up on this server (FUSIONSOLAR_URL, FUSIONSOLAR_USER, FUSIONSOLAR_SYSTEM_CODE)');
+  // Stations in api_solar, to link a home to its FusionSolar station (smart meter)
+  r.get('/api-solar/stations', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
+    if (!ctx.feed.enabled()) throw httpError(503, 'api_solar is not connected on this server');
     try {
-      res.json(await ctx.fusion.meters());
+      res.json(await ctx.feed.stations(String(req.query.search || '').slice(0, 80)));
     } catch (err) {
-      throw httpError(502, `FusionSolar: ${err.message}`);
+      throw httpError(502, `api_solar: ${err.message}`);
     }
   }));
 

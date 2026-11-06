@@ -41,12 +41,13 @@ module.exports = {
   cardSyncDelayS:       num('CARD_SYNC_DELAY_S', 30),
   // Seconds between site load management rounds (ocpp/loadManager.js)
   loadControlS:         num('LOAD_CONTROL_S', 30),
-  // Huawei FusionSolar Northbound account for building meter readings (ocpp/fusionSolar.js); empty URL = off
-  fusionSolar: {
-    url:        (process.env.FUSIONSOLAR_URL || '').replace(/\/+$/, '').replace(/\/thirdData$/, ''),
-    user:       process.env.FUSIONSOLAR_USER || '',
-    systemCode: process.env.FUSIONSOLAR_SYSTEM_CODE || '',
-    pollS:      Math.max(1, num('FUSIONSOLAR_POLL_S', 300)),
+  // The company's api_solar service, for smart meter readings (ocpp/apiSolar.js); empty URL = off.
+  // A service account there (email and password) that may read /stations and /overview.
+  apiSolar: {
+    url:      (process.env.API_SOLAR_URL || '').replace(/\/+$/, ''),
+    email:    process.env.API_SOLAR_EMAIL || '',
+    password: process.env.API_SOLAR_PASSWORD || '',
+    pollS:    Math.max(1, num('API_SOLAR_POLL_S', 60)),
   },
 
   // Optional first admin, created at start when no admin exists

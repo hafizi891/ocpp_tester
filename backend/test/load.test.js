@@ -55,65 +55,70 @@ test('fast down, slow up', () => {
   assert.equal(step(8, null, 4.2), 8, 'first limit as is');
 });
 
-test('FusionSolar: meters are listed, the grid meter is read every round, an expired session logs in again', async () => {
+test('api_solar: stations are listed, each home reads its smart meter at the meter time, an expired login logs in again', async () => {
   const http = require('http');
-  const seen = { logins: 0, kpi: [] };
-  let expireNext = true;
+  const seen = { logins: 0, overview: [] };
+  let token = null;
+  let collect = new Date(Date.now() - 2 * 60_000).toISOString();
   const fake = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
-      const send = (obj, headers = {}) => { res.writeHead(200, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(obj)); };
-      const ok = data => send({ success: true, failCode: 0, data });
-      const path = req.url.replace('/thirdData/', '');
-      if (path === 'login') {
-        seen.logins++;
+      const json = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/login') {
         const b = JSON.parse(body);
-        if (b.userName !== 'solgrid-nb' || b.systemCode !== 'nb-secret') return send({ success: false, failCode: 20001 });
-        return send({ success: true, failCode: 0, data: null }, { 'Set-Cookie': `XSRF-TOKEN=tok${seen.logins}; Path=/` });
+        if (b.email !== 'solgrid@company.test' || b.password !== 'svc-secret') return json(401, {});
+        seen.logins++;
+        token = `jwt-${seen.logins}`;
+        return json(200, { token, role: 'user' });
       }
-      if (req.headers['xsrf-token'] !== `tok${seen.logins}`) return send({ success: false, failCode: 305 });
-      if (path === 'getStationList') return ok([{ stationCode: 'NE=1', stationName: 'Taman Melati 12' }]);
-      if (path === 'getDevList') {
-        return ok([{ id: 1000000001, devName: 'Meter-1', devTypeId: 17, stationCode: 'NE=1' }, { id: 1000000002, devName: 'Inverter-1', devTypeId: 38, stationCode: 'NE=1' }]);
+      if (req.headers.authorization !== `Bearer ${token}`) return json(401, {});
+      if (url.pathname === '/stations') {
+        return json(200, { total: 1, data: [{ station_code: 'NE=111', station_name: 'Taman Melati 12', schema_name: 'fusionsolar', station_address: 'Jalan 1' }] });
       }
-      if (path === 'getDevRealKpi') {
-        if (expireNext) { expireNext = false; return send({ success: false, failCode: 305 }); }
-        seen.kpi.push(JSON.parse(body));
-        // Huawei: positive = fed into the grid, so -8000 W is 8 kW imported
-        return ok([{ devId: 1000000001, dataItemMap: { active_power: -8000 } }]);
+      if (url.pathname === '/overview') {
+        seen.overview.push(url.searchParams.get('station_code'));
+        if (url.searchParams.get('station_code') !== 'NE=111') return json(404, {});
+        // api_solar: grid in kW, positive while exporting (load = pv - grid); -8 is 8 kW imported
+        return json(200, { realtimeInfo: { powerData: [{ collect_time: collect, pv: 1.5, grid: -8, load: 9.5 }] } });
       }
-      send({ success: false, failCode: 404 });
+      json(404, {});
     });
   });
   await new Promise(r => fake.listen(0, '127.0.0.1', r));
   const srv = await startServer({
-    FUSIONSOLAR_URL: `http://127.0.0.1:${fake.address().port}/thirdData`, FUSIONSOLAR_USER: 'solgrid-nb',
-    FUSIONSOLAR_SYSTEM_CODE: 'nb-secret', FUSIONSOLAR_POLL_S: '1',
+    API_SOLAR_URL: `http://127.0.0.1:${fake.address().port}/`, API_SOLAR_EMAIL: 'solgrid@company.test',
+    API_SOLAR_PASSWORD: 'svc-secret', API_SOLAR_POLL_S: '1',
   });
   try {
     const admin = await srv.login('boss', 'boss-password-123');
-    const home = (await srv.api('POST', '/api/homes', { name: 'Fusion home' }, admin)).data;
-    const meters = await srv.api('GET', '/api/fusionsolar/meters', undefined, admin);
-    assert.equal(meters.status, 200, JSON.stringify(meters.data));
-    assert.deepEqual(meters.data, [{ devId: '1000000001', devName: 'Meter-1', devTypeId: 17, stationCode: 'NE=1', stationName: 'Taman Melati 12' }]);
+    const home = (await srv.api('POST', '/api/homes', { name: 'Meter home' }, admin)).data;
+    const list = await srv.api('GET', '/api/api-solar/stations?search=Melati', undefined, admin);
+    assert.equal(list.status, 200, JSON.stringify(list.data));
+    assert.deepEqual(list.data, [{ stationCode: 'NE=111', name: 'Taman Melati 12', brand: 'fusionsolar', address: 'Jalan 1' }]);
 
-    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, fusionMeterId: 'abc' }, admin)).status, 400);
-    const on = await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, fusionMeterId: '1000000001' }, admin);
-    assert.equal(on.status, 200, JSON.stringify(on.data));
-    await until(async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.status.reading, { timeout: 8000 });
-    const st = (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data;
-    assert.equal(st.status.reading.kw, 8);
-    assert.deepEqual([st.status.fusion.raw, st.status.fusion.kw], [-8000, 8]);
-    assert.equal(st.fusionSolar.configured, true);
-    assert.deepEqual(seen.kpi[0], { devIds: '1000000001', devTypeId: 17 });
-    assert.ok(seen.logins >= 2, 'logged in again after the session expired');
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, apiSolarStation: 'bad code!' }, admin)).status, 400);
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, apiSolarStation: 'NE=111' }, admin)).status, 200);
+    const status = async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data;
+    await until(async () => (await status()).status.reading, { timeout: 8000 });
+    const st = await status();
+    assert.equal(st.status.reading.kw, 8, 'grid import is minus api_solar grid');
+    assert.equal(st.status.reading.at, collect, 'the reading counts at the meter time');
+    assert.deepEqual([st.status.feed.raw, st.status.feed.kw], [-8, 8]);
+    assert.equal(st.feed.configured, true);
+
+    // The same meter time again is not a new reading; an expired login is renewed
+    token = 'expired';
+    collect = new Date(Date.now() - 60_000).toISOString();
+    await until(async () => (await status()).status.reading.at === collect, { timeout: 8000 });
+    assert.ok(seen.logins >= 2, 'logged in again after the token stopped working');
+    assert.ok(seen.overview.every(code => code === 'NE=111'));
   } finally {
     await srv.stop();
     fake.close();
   }
 });
-
 test('end to end: floor, fallback, then the share from a meter reading, and off again', async () => {
   const srv = await startServer({ LOAD_CONTROL_S: '1' });
   try {
