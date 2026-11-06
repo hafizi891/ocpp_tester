@@ -60,6 +60,7 @@ function HomeRow({ home }) {
       <div className="home-row-head">
         <a className="home-name" href={`#/homes/${home.id}`}>{home.name}</a>
         {home.address && <span className="quiet">{home.address}</span>}
+        {home.stationCode && <span className="tiny mono">{home.stationCode}</span>}
       </div>
       {problems.length > 0 && <p className="home-problems">{problems.join(' · ')}</p>}
       {home.chargers.length === 0 ? (

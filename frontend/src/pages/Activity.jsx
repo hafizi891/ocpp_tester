@@ -15,7 +15,7 @@ const FIELDS = {
   fusionUnit: 'meter unit', fusionExportPositive: 'positive means export',
   mode: 'reading', manualKw: 'solar typed in (kW)', houseKw: 'house load (kW)', autoUrl: 'inverter address',
   autoField: 'JSON field', autoUnit: 'unit', autoInterval: 'read every (s)',
-  role: 'role', homes: 'homes', email: 'email',
+  role: 'role', homes: 'homes', email: 'email', stationCode: 'FusionSolar station', apiSolarMeter: 'smart meter',
 };
 const value = v => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : Array.isArray(v) ? v.join(', ') || 'none' : v === null || v === '' ? 'none' : String(v));
 const settings = d => Object.entries(d || {}).filter(([k]) => FIELDS[k])

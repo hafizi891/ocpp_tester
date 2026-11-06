@@ -115,52 +115,38 @@ function MeterKeys({ home }) {
   );
 }
 
-// The home's smart meter through the company's api_solar (which syncs Huawei FusionSolar):
-// link the home to its station once, then readings arrive every minute
-function SmartMeter({ v, setF, feed, feedStatus, onSave, busy }) {
-  const [search, setSearch] = useState('');
-  const [found, setFound] = useState(null);
-  const [run, finding] = useAction();
-  const find = () => run(() => api(`/api-solar/stations?search=${encodeURIComponent(search)}`)).then(r => r && setFound(r));
+// The home's smart meter: its FusionSolar station is set on the home (Edit home); readings come
+// through the company's api_solar every minute. With two meters at the station, pick the grid one.
+function SmartMeter({ home, v, setF, feed, feedStatus, onSave, busy }) {
+  const title = <h3>Smart meter (Huawei FusionSolar, through api_solar)</h3>;
   if (!feed?.configured) {
-    return (
-      <div className="panel-sub">
-        <h3>Smart meter (Huawei FusionSolar, through api_solar)</h3>
-        <p className="quiet">Not connected on this server. IT adds an api_solar service account to the server settings; then each home picks its station here.</p>
-      </div>
-    );
+    return <div className="panel-sub">{title}<p className="quiet">Not connected on this server. IT adds an api_solar service account to the server settings.</p></div>;
   }
+  if (!home.stationCode) {
+    return <div className="panel-sub">{title}<p className="quiet">This home is not linked to a FusionSolar station yet: Edit home, then pick its station.</p></div>;
+  }
+  const meters = feedStatus?.meters || [];
   return (
     <form className="panel-sub" onSubmit={onSave}>
-      <h3>Smart meter (Huawei FusionSolar, through api_solar)</h3>
-      <div className="inline-form">
-        <Field label="Station code" hint="Empty: this home has no smart meter link">
-          {id => <input id={id} value={v.apiSolarStation} onChange={e => setF({ ...v, apiSolarStation: e.target.value })} placeholder="NE=12345678" />}
-        </Field>
-        <button className="btn btn-primary" disabled={busy}>Save station</button>
-      </div>
-      <div className="inline-form" role="search">
-        <Field label="Find the station">
-          {/* Enter searches here; it must not submit (save) the station form around it */}
-          {id => <input id={id} value={search} onChange={e => setSearch(e.target.value)} placeholder="Name or code"
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); find(); } }} />}
-        </Field>
-        <button type="button" className="btn" disabled={finding} onClick={find}>Search</button>
-      </div>
-      {found && (found.length ? (
-        <ul className="list">
-          {found.map(st => (
-            <li key={st.stationCode} className="list-row">
-              <span>{st.name} <span className="quiet mono">{st.stationCode}</span>{st.brand && st.brand !== 'fusionsolar' && <span className="quiet"> · {st.brand}: no smart meter data</span>}</span>
-              <button type="button" className="btn btn-small" onClick={() => setF({ ...v, apiSolarStation: st.stationCode })}>Use this station</button>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="quiet">No station matches "{search}".</p>)}
-      {feedStatus && (
+      {title}
+      <p>Station <span className="mono">{home.stationCode}</span>{feedStatus?.devId && <> · meter <span className="mono">{feedStatus.devId}</span></>}</p>
+      {meters.length > 1 && (
+        <div className="inline-form">
+          <Field label="Grid meter" hint="This station has several meters: the one at the grid connection">
+            {id => (
+              <select id={id} value={v.apiSolarMeter} onChange={e => setF({ ...v, apiSolarMeter: e.target.value })}>
+                <option value="">Choose…</option>
+                {meters.map(m => <option key={m.devId} value={m.devId}>{m.name} ({m.devId})</option>)}
+              </select>
+            )}
+          </Field>
+          <button className="btn btn-primary" disabled={busy}>Save meter</button>
+        </div>
+      )}
+      {!feedStatus ? <p className="quiet">Waiting for the first reading (within a minute of turning the site limit on).</p> : (
         <p className={feedStatus.error ? 'form-error' : 'quiet'}>
-          {feedStatus.error ? `Last read failed: ${feedStatus.error}`
-            : `Last read ${fmtAgo(feedStatus.at)}: grid import ${fmtKw(feedStatus.kw)} kW, measured ${fmtAgo(feedStatus.meterAt)}.${feedStatus.note ? ` ${feedStatus.note}.` : ''}`}
+          {feedStatus.error ? `Last read: ${feedStatus.error}`
+            : `Last read ${fmtAgo(feedStatus.at)}: grid import ${fmtKw(feedStatus.kw)} kW, measured ${fmtAgo(feedStatus.meterAt)}. ${feedStatus.signConfirmed ? 'Direction confirmed from the meter\'s counters.' : 'Direction not confirmed yet: it is confirmed from the meter\'s counters once power flows.'}`}
         </p>
       )}
     </form>
@@ -244,7 +230,7 @@ export default function Load({ home, user }) {
         <section className="panel" aria-labelledby="h-readings">
           <h2 id="h-readings" className="section-title">Building meter readings</h2>
           <p className="hint">The site limit needs the home's total grid import every few minutes. It can come from any of these.</p>
-          <SmartMeter v={v} setF={setF} feed={load.data.feed} feedStatus={config.apiSolarStation ? status.feed : null} onSave={save} busy={busy} />
+          <SmartMeter home={home} v={v} setF={setF} feed={load.data.feed} feedStatus={status.feed} onSave={save} busy={busy} />
           <MeterKeys home={home} />
           {config.enabled && (
             <form className="panel-sub" onSubmit={sendReading}>

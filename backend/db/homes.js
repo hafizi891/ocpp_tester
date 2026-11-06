@@ -8,6 +8,7 @@ function rowToHome(r) {
     id:           r.id,
     code:         r.code,
     leeNumber:    r.lee_number || '',
+    stationCode:  r.station_code || '',   // FusionSolar station in api_solar (smart meter)
     name:         r.name,
     address:      r.address,
     timezone:     r.timezone,
@@ -43,6 +44,11 @@ function normalLeeNumber(typed) {
   const s = String(typed ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
   if (s === '') return '';
   return LEE_NUMBER.test(s) ? s : null;
+}
+
+async function getByStationCode(code) {
+  const { rows } = await pool.query('SELECT * FROM homes WHERE station_code = $1', [code]);
+  return rows[0] ? rowToHome(rows[0]) : null;
 }
 
 async function getByLeeNumber(typed) {
@@ -83,24 +89,25 @@ async function setJoinCode(id, { off = false } = {}) {
 }
 
 // db: a transaction client, to create the home as part of a larger change
-async function create({ name, address = '', timezone, tariffPerKwh = 0, openAuth = true, leeNumber = '' }, db = pool) {
+async function create({ name, address = '', timezone, tariffPerKwh = 0, openAuth = true, leeNumber = '', stationCode = '' }, db = pool) {
   const { rows } = await db.query(
-    `INSERT INTO homes (code, name, address, timezone, tariff_per_kwh, open_auth, join_code, lee_number)
-     VALUES ($1, $2, $3, COALESCE($4, 'Asia/Kuala_Lumpur'), $5, $6, $7, $8) RETURNING *`,
-    [newCode(), name, address, timezone || null, tariffPerKwh, openAuth, newJoinCode(), leeNumber || null]);
+    `INSERT INTO homes (code, name, address, timezone, tariff_per_kwh, open_auth, join_code, lee_number, station_code)
+     VALUES ($1, $2, $3, COALESCE($4, 'Asia/Kuala_Lumpur'), $5, $6, $7, $8, $9) RETURNING *`,
+    [newCode(), name, address, timezone || null, tariffPerKwh, openAuth, newJoinCode(), leeNumber || null, stationCode || null]);
   return rowToHome(rows[0]);
 }
 
-// leeNumber: undefined leaves it, '' clears it
-async function update(id, { name, address, timezone, tariffPerKwh, openAuth, leeNumber }) {
+// leeNumber, stationCode: undefined leaves it, '' clears it
+async function update(id, { name, address, timezone, tariffPerKwh, openAuth, leeNumber, stationCode }) {
   const { rows } = await pool.query(
     `UPDATE homes SET name = COALESCE($2, name), address = COALESCE($3, address),
        timezone = COALESCE($4, timezone), tariff_per_kwh = COALESCE($5, tariff_per_kwh),
        open_auth = COALESCE($6, open_auth),
-       lee_number = CASE WHEN $7::boolean THEN NULLIF($8, '') ELSE lee_number END
+       lee_number = CASE WHEN $7::boolean THEN NULLIF($8, '') ELSE lee_number END,
+       station_code = CASE WHEN $9::boolean THEN NULLIF($10, '') ELSE station_code END
      WHERE id = $1 RETURNING *`,
     [id, name ?? null, address ?? null, timezone ?? null, tariffPerKwh ?? null, openAuth ?? null,
-      leeNumber !== undefined, leeNumber ?? '']);
+      leeNumber !== undefined, leeNumber ?? '', stationCode !== undefined, stationCode ?? '']);
   return rows[0] ? rowToHome(rows[0]) : null;
 }
 
@@ -125,6 +132,6 @@ async function remove(id) {
 }
 
 module.exports = {
-  list, get, getByCode, getByLeeNumber, normalLeeNumber, create, update, remove, rowToHome,
+  list, get, getByCode, getByLeeNumber, getByStationCode, normalLeeNumber, create, update, remove, rowToHome,
   byJoinCode, joinCode, setJoinCode, cardListVersion, bumpCardListVersion,
 };

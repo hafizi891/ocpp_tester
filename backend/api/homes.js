@@ -62,7 +62,9 @@ module.exports = function homeRoutes(ctx) {
       tariffPerKwh: b.tariffPerKwh === undefined ? undefined : Number(b.tariffPerKwh),
       openAuth: b.openAuth === undefined ? undefined : Boolean(b.openAuth),
       leeNumber: homes.normalLeeNumber(b.leeNumber),
+      stationCode: b.stationCode === undefined ? undefined : String(b.stationCode ?? '').trim(),
     };
+    if (out.stationCode && !/^[A-Za-z0-9=_.:-]{1,64}$/.test(out.stationCode)) throw httpError(400, 'station code: letters, digits and = _ . : - (e.g. NE=103103854)');
     if (out.leeNumber === null) throw httpError(400, 'Lee number: letters and digits, with . _ / - or spaces inside, up to 32');
     if (!partial && !out.name) throw httpError(400, 'name is required');
     if (out.name === '') throw httpError(400, 'name cannot be empty');
@@ -84,6 +86,13 @@ module.exports = function homeRoutes(ctx) {
   }));
 
   // The Lee number belongs to one home only
+  // One station, one home: a second home on the same station would read the same meter
+  async function assertStationFree(stationCode, homeId = null) {
+    if (!stationCode) return;
+    const other = await homes.getByStationCode(stationCode);
+    if (other && other.id !== homeId) throw httpError(409, `station ${stationCode} already belongs to home "${other.name}"`);
+  }
+
   async function assertLeeFree(leeNumber, homeId = null) {
     if (!leeNumber) return;
     const other = await homes.getByLeeNumber(leeNumber);
@@ -93,8 +102,9 @@ module.exports = function homeRoutes(ctx) {
   r.post('/homes', requirePermission('homes.manage'), wrap(async (req, res) => {
     const body = homeBody(req.body || {}, false);
     await assertLeeFree(body.leeNumber);
+    await assertStationFree(body.stationCode);
     const home = await homes.create(body);
-    await audit(req.user.username, 'home.created', { name: home.name, leeNumber: home.leeNumber || null }, home.id);
+    await audit(req.user.username, 'home.created', { name: home.name, leeNumber: home.leeNumber || null, stationCode: home.stationCode || null }, home.id);
     res.status(201).json(home);
   }));
 
@@ -102,6 +112,7 @@ module.exports = function homeRoutes(ctx) {
     const home = await loadHome(req);
     const body = homeBody(req.body || {}, true);
     await assertLeeFree(body.leeNumber, home.id);
+    await assertStationFree(body.stationCode, home.id);
     const updated = await homes.update(home.id, body);
     await audit(req.user.username, 'home.updated', req.body || {}, home.id);
     res.json(updated);
@@ -445,11 +456,13 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ...ctx.load.get((await loadHome(req)).id), feed: ctx.feed.status() });
   }));
 
-  // Stations in api_solar, to link a home to its FusionSolar station (smart meter)
+  // Stations in api_solar, to link a home to its FusionSolar station (smart meter), or make a home from one
   r.get('/api-solar/stations', requirePermission('load.manage'), requirePerson, wrap(async (req, res) => {
     if (!ctx.feed.enabled()) throw httpError(503, 'api_solar is not connected on this server');
     try {
-      res.json(await ctx.feed.stations(String(req.query.search || '').slice(0, 80)));
+      const found = await ctx.feed.stations(String(req.query.search || '').slice(0, 80));
+      const linked = await Promise.all(found.map(s => homes.getByStationCode(s.stationCode)));
+      res.json(found.map((s, i) => ({ ...s, homeId: linked[i]?.id ?? null, homeName: linked[i]?.name ?? null })));
     } catch (err) {
       throw httpError(502, `api_solar: ${err.message}`);
     }

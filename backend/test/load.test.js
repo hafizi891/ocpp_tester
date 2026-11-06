@@ -55,11 +55,13 @@ test('fast down, slow up', () => {
   assert.equal(step(8, null, 4.2), 8, 'first limit as is');
 });
 
-test('api_solar: stations are listed, each home reads its smart meter at the meter time, an expired login logs in again', async () => {
+test('api_solar: a home is linked to its station, its smart meter is read, the sign is learned from the counters', async () => {
   const http = require('http');
-  const seen = { logins: 0, overview: [] };
-  let token = null;
-  let collect = new Date(Date.now() - 2 * 60_000).toISOString();
+  let token = null, logins = 0;
+  // Station NE=111: one meter. Its power is reported with export positive, the opposite of api_solar's
+  // documented sign, so SolGrid must learn that from the counters. Station NE=222: two meters.
+  const meter = { dev_id: '9001', station_code: 'NE=111', dev_name: 'Meter-1', active_power_w: -8000, import_kwh_total: 100, export_kwh_total: 50 };
+  let t = Date.now() - 120_000;
   const fake = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
@@ -69,19 +71,25 @@ test('api_solar: stations are listed, each home reads its smart meter at the met
       if (url.pathname === '/login') {
         const b = JSON.parse(body);
         if (b.email !== 'solgrid@company.test' || b.password !== 'svc-secret') return json(401, {});
-        seen.logins++;
-        token = `jwt-${seen.logins}`;
-        return json(200, { token, role: 'user' });
+        token = `jwt-${++logins}`;
+        return json(200, { token });
       }
       if (req.headers.authorization !== `Bearer ${token}`) return json(401, {});
       if (url.pathname === '/stations') {
-        return json(200, { total: 1, data: [{ station_code: 'NE=111', station_name: 'Taman Melati 12', schema_name: 'fusionsolar', station_address: 'Jalan 1' }] });
+        return json(200, { data: [{ station_code: 'NE=111', station_name: 'Taman Melati 12', schema_name: 'fusionsolar', station_address: 'Jalan 1' }] });
       }
-      if (url.pathname === '/overview') {
-        seen.overview.push(url.searchParams.get('station_code'));
-        if (url.searchParams.get('station_code') !== 'NE=111') return json(404, {});
-        // api_solar: grid in kW, positive while exporting (load = pv - grid); -8 is 8 kW imported
-        return json(200, { realtimeInfo: { powerData: [{ collect_time: collect, pv: 1.5, grid: -8, load: 9.5 }] } });
+      if (url.pathname === '/meters/latest') {
+        const codes = url.searchParams.get('station_code').split(',');
+        // Every request is a new reading: 8 kW drawn from the grid, so the import counter rises
+        t = Date.now() - 30_000;   // a fresh reading, half a minute behind like the real sync
+        meter.import_kwh_total += 0.13;
+        const rows = [];
+        if (codes.includes('NE=111')) rows.push({ ...meter, collect_time: new Date(t).toISOString(), age_seconds: 60, stale: false });
+        if (codes.includes('NE=222')) {
+          rows.push({ dev_id: '9101', station_code: 'NE=222', dev_name: 'Grid', active_power_w: 3000, import_kwh_total: 1, export_kwh_total: 0, collect_time: new Date(t).toISOString(), age_seconds: 60, stale: false });
+          rows.push({ dev_id: '9102', station_code: 'NE=222', dev_name: 'PV', active_power_w: -2000, import_kwh_total: 0, export_kwh_total: 1, collect_time: new Date(t).toISOString(), age_seconds: 60, stale: false });
+        }
+        return json(200, { data: rows });
       }
       json(404, {});
     });
@@ -93,27 +101,33 @@ test('api_solar: stations are listed, each home reads its smart meter at the met
   });
   try {
     const admin = await srv.login('boss', 'boss-password-123');
-    const home = (await srv.api('POST', '/api/homes', { name: 'Meter home' }, admin)).data;
+    // A home made from a station; the station list then shows it as linked
     const list = await srv.api('GET', '/api/api-solar/stations?search=Melati', undefined, admin);
     assert.equal(list.status, 200, JSON.stringify(list.data));
-    assert.deepEqual(list.data, [{ stationCode: 'NE=111', name: 'Taman Melati 12', brand: 'fusionsolar', address: 'Jalan 1' }]);
+    assert.equal(list.data[0].homeId, null);
+    const home = (await srv.api('POST', '/api/homes', { name: list.data[0].name, address: list.data[0].address, stationCode: 'NE=111' }, admin)).data;
+    assert.equal(home.stationCode, 'NE=111');
+    assert.equal((await srv.api('GET', '/api/api-solar/stations?search=Melati', undefined, admin)).data[0].homeId, home.id);
+    // One station, one home
+    assert.equal((await srv.api('POST', '/api/homes', { name: 'Copy', stationCode: 'NE=111' }, admin)).status, 409);
+    assert.equal((await srv.api('POST', '/api/homes', { name: 'Bad', stationCode: 'bad code!' }, admin)).status, 400);
 
-    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, apiSolarStation: 'bad code!' }, admin)).status, 400);
-    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, apiSolarStation: 'NE=111' }, admin)).status, 200);
-    const status = async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data;
-    await until(async () => (await status()).status.reading, { timeout: 8000 });
-    const st = await status();
-    assert.equal(st.status.reading.kw, 8, 'grid import is minus api_solar grid');
-    assert.equal(st.status.reading.at, collect, 'the reading counts at the meter time');
-    assert.deepEqual([st.status.feed.raw, st.status.feed.kw], [-8, 8]);
-    assert.equal(st.feed.configured, true);
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20 }, admin)).status, 200);
+    const status = async id => (await srv.api('GET', `/api/homes/${id}/load`, undefined, admin)).data.status;
+    // Once the counters showed the direction: -8000 W is 8 kW drawn from the grid
+    await until(async () => (await status(home.id)).feed?.signConfirmed, { timeout: 10_000 });
+    await until(async () => (await status(home.id)).reading?.kw === 8, { timeout: 10_000 });
+    const st = await status(home.id);
+    assert.equal(st.feed.devId, '9001');
+    assert.equal(st.feed.raw, -8000);
 
-    // The same meter time again is not a new reading; an expired login is renewed
-    token = 'expired';
-    collect = new Date(Date.now() - 60_000).toISOString();
-    await until(async () => (await status()).status.reading.at === collect, { timeout: 8000 });
-    assert.ok(seen.logins >= 2, 'logged in again after the token stopped working');
-    assert.ok(seen.overview.every(code => code === 'NE=111'));
+    // Two meters: pick the grid meter first
+    const two = (await srv.api('POST', '/api/homes', { name: 'Two meters', stationCode: 'NE=222' }, admin)).data;
+    await srv.api('POST', `/api/homes/${two.id}/load`, { enabled: true, siteLimitKw: 20 }, admin);
+    await until(async () => /2 meters/.test((await status(two.id)).feed?.error || ''), { timeout: 8000 });
+    assert.deepEqual((await status(two.id)).feed.meters.map(m => m.devId), ['9101', '9102']);
+    assert.equal((await srv.api('POST', `/api/homes/${two.id}/load`, { apiSolarMeter: '9101' }, admin)).status, 200);
+    await until(async () => (await status(two.id)).feed?.devId === '9101' && !(await status(two.id)).feed.error, { timeout: 8000 });
   } finally {
     await srv.stop();
     fake.close();

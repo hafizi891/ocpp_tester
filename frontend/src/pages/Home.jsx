@@ -43,7 +43,7 @@ export default function Home({ id, tab, user }) {
           {staff && <a className="crumb" href="#/">Fleet</a>}
           <h1>{h.name}</h1>
           <p className="quiet">
-            {[h.address, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`]
+            {[h.address, h.stationCode && `station ${h.stationCode}`, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`]
               .filter(Boolean).join(' · ')}
           </p>
           {can(user, 'homes.join_code') && <JoinCode home={h} user={user} />}

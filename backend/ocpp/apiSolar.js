@@ -1,22 +1,28 @@
 'use strict';
 
-// Building meter readings from the company's api_solar service, for site load management
+// Smart meter readings from the company's api_solar service, for site load management
 // (ocpp/loadManager.js). api_solar already syncs Huawei FusionSolar into its database with the
 // company's Northbound account; reading through it (not from Huawei directly) means SolGrid never
 // takes that account's single login session away from the sync.
 //
-//   POST /login {email, password}          -> { token } (JWT, 1 hour)
-//   GET  /stations?search=&limit=          -> { data: [{ station_code, station_name, ... }] }
-//   GET  /overview?station_code=&source_system=fusionsolar
-//        -> realtimeInfo.powerData[0] = { collect_time, grid, pv, load }
+//   POST /login {email, password}            -> { token } (JWT, 1 hour)
+//   GET  /stations?search=&limit=            -> { data: [{ station_code, station_name, station_address, ... }] }
+//   GET  /meters/latest?station_code=a,b,..  -> { data: [{ dev_id, station_code, dev_name, collect_time, stale,
+//                                                 active_power_w, import_kwh_total, export_kwh_total, phases }] }
 //
-// grid is the station's smart meter (power sensor) in kW, positive while exporting (api_solar
-// computes load = pv - grid), so the site's grid import is -grid. collect_time is when the meter
-// was read, which the site limit uses to line the reading up with the chargers' power.
+// A home is linked to its station by its station code (homes.station_code). A station can have two
+// meters: with one it is used, with more the home picks the grid meter (load config apiSolarMeter).
+//
+// Sign: api_solar documents active_power_w > 0 as drawing from the grid, but asks to check it once per
+// site. So SolGrid checks it itself, from the meter's own counters: while the import counter rises
+// (and export does not) the power's sign is the import direction, and the other way round. Until a
+// meter has shown that, its documented sign is used and the dashboard says it is not confirmed yet.
 
 const config = require('../config');
+const homesDb = require('../db/homes');
 
 const TOKEN_LIFE_MS = 50 * 60_000;   // the JWT lasts an hour: log in again a little before
+const SIGN_MIN_W = 200;              // below this the counters move too slowly to tell the direction
 
 class ApiSolar {
   constructor({ load, log = console.log, fetchFn = globalThis.fetch }) {
@@ -27,7 +33,10 @@ class ApiSolar {
     this.token = null;
     this.tokenAt = 0;
     this.lastPoll = { at: null, error: null };
-    this.seen = new Map();   // homeId -> collect_time already passed on
+    // dev_id -> { importSign: 1 | -1, confirmed, imp, exp, at }
+    // shortcut: kept in memory, so after a restart the sign is learned again from the counters (a few
+    // minutes of real power flow); store it with the home if restarts make that gap matter.
+    this.signs = new Map();
   }
 
   enabled() { return Boolean(this.cfg.url && this.cfg.email && this.cfg.password); }
@@ -67,7 +76,6 @@ class ApiSolar {
       headers: { Authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(20_000),
     });
     if (res.status === 401 && !retried) { this.token = null; return this.get(path, true); }
-    if (res.status === 404) return null;
     if (!res.ok) throw new Error(`api_solar ${path.split('?')[0]} answered ${res.status}`);
     return res.json();
   }
@@ -81,37 +89,69 @@ class ApiSolar {
     }));
   }
 
-  // One home's latest meter reading: { kw (grid import), at (ms), raw (api_solar grid) }
-  async reading(stationCode) {
-    const body = await this.get(`/overview?station_code=${encodeURIComponent(stationCode)}&source_system=fusionsolar`);
-    if (!body) throw new Error(`api_solar does not know station ${stationCode}`);
-    const p = body.realtimeInfo?.powerData?.[0];
-    const grid = p?.grid;
-    if (grid === null || grid === undefined || !Number.isFinite(Number(grid)) || !p.collect_time) {
-      throw new Error(`station ${stationCode} has no smart meter reading in api_solar`);
+  // The meters of some stations, newest reading each
+  async meters(stationCodes) {
+    const out = [];
+    for (let i = 0; i < stationCodes.length; i += 100) {
+      const body = await this.get(`/meters/latest?station_code=${encodeURIComponent(stationCodes.slice(i, i + 100).join(','))}`);
+      out.push(...(body?.data || []));
     }
-    let at = Date.parse(p.collect_time);
-    let note = null;
-    // A meter time in the future means a time zone mix-up somewhere: use the arrival time instead
-    if (!Number.isFinite(at) || at > Date.now() + 60_000) {
-      note = `meter time ${p.collect_time} is unusable, so the arrival time is used`;
-      at = Date.now();
-    }
-    return { kw: -Number(grid), at, raw: Number(grid), collectTime: p.collect_time, note };
+    return out;
   }
 
-  // One round: every home linked to a station gets its newest reading (a reading seen before is skipped)
+  // The import direction of a meter's power, learned from its counters (see the top of this file)
+  _learnSign(m) {
+    const s = this.signs.get(m.dev_id) || { importSign: 1, confirmed: false };
+    const imp = Number(m.import_kwh_total), exp = Number(m.export_kwh_total), p = Number(m.active_power_w);
+    if (s.at && s.at !== m.collect_time && Number.isFinite(imp) && Number.isFinite(exp) && Math.abs(p) >= SIGN_MIN_W) {
+      const dImp = imp - s.imp, dExp = exp - s.exp;
+      let sign = null;
+      if (dImp > 0 && dExp <= 0) sign = Math.sign(p);
+      else if (dExp > 0 && dImp <= 0) sign = -Math.sign(p);
+      if (sign) {
+        if (sign !== s.importSign) this.log(`api_solar: meter ${m.dev_id} counts grid import as ${sign > 0 ? 'positive' : 'negative'} power`);
+        s.importSign = sign;
+        s.confirmed = true;
+      }
+    }
+    Object.assign(s, { imp, exp, at: m.collect_time });
+    this.signs.set(m.dev_id, s);
+    return s;
+  }
+
+  // One round: every home with the site limit on and a station gets its meter's newest reading
   async poll() {
-    for (const h of this.load.feedHomes()) {
+    const homeIds = this.load.enabledHomeIds();
+    if (!homeIds.length) return;
+    const homes = (await homesDb.list(homeIds)).filter(h => h.stationCode);
+    if (!homes.length) return;
+    const all = await this.meters([...new Set(homes.map(h => h.stationCode))]);
+    for (const home of homes) {
+      const list = all.filter(m => m.station_code === home.stationCode);
+      const choices = list.map(m => ({ devId: m.dev_id, name: m.dev_name || m.dev_id }));
+      const wanted = this.load.meterChoice(home.id);
+      const m = wanted ? list.find(x => x.dev_id === wanted) : list.length === 1 ? list[0] : null;
+      if (!m) {
+        this.load.feedResult(home.id, {
+          meters: choices,
+          error: !list.length ? `station ${home.stationCode} has no smart meter in api_solar`
+            : wanted ? `meter ${wanted} is not at station ${home.stationCode}; pick another`
+              : `station ${home.stationCode} has ${list.length} meters: pick the grid meter`,
+        });
+        continue;
+      }
+      if (m.stale || !m.collect_time || m.active_power_w == null) {
+        this.load.feedResult(home.id, { meters: choices, devId: m.dev_id, error: m.collect_time ? `the meter's newest reading in api_solar is ${Math.round((m.age_seconds || 0) / 60)} min old` : 'the meter has no reading yet' });
+        continue;
+      }
+      const sign = this._learnSign(m);
+      const kw = (Number(m.active_power_w) * sign.importSign) / 1000;
+      const result = { meters: choices, devId: m.dev_id, raw: Number(m.active_power_w), kw, meterAt: new Date(m.collect_time).toISOString(), signConfirmed: sign.confirmed };
       try {
-        const r = await this.reading(h.stationCode);
-        const result = { raw: r.raw, kw: r.kw, meterAt: new Date(r.at).toISOString(), note: r.note };
-        if (this.seen.get(h.homeId) === r.collectTime) { this.load.feedResult(h.homeId, { ...result, unchanged: true }); continue; }
-        this.load.addReading(h.homeId, r.kw, r.at);
-        this.seen.set(h.homeId, r.collectTime);
-        this.load.feedResult(h.homeId, result);
+        this.load.addReading(home.id, kw, Date.parse(m.collect_time));
+        this.load.feedResult(home.id, result);
       } catch (err) {
-        this.load.feedResult(h.homeId, { error: err.message });
+        this.load.feedResult(home.id, { ...result, error: err.message });
       }
     }
     this.lastPoll = { at: new Date().toISOString(), error: null };

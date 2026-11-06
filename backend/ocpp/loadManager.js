@@ -24,8 +24,8 @@ const { httpError } = require('../auth/crypto');
 
 const DEFAULTS = {
   enabled: false, siteLimitKw: 0, fallbackKw: 6, minCushionKw: 2, staleAfterMin: 15,
-  // The home's FusionSolar station in api_solar, whose smart meter feeds the readings (ocpp/apiSolar.js)
-  apiSolarStation: '',
+  // Which smart meter of the home's station (homes.station_code) is the grid meter, when it has more than one
+  apiSolarMeter: '',
 };
 const FIELDS = Object.keys(DEFAULTS);
 const WINDOW_MS = 5 * 60_000;
@@ -153,12 +153,17 @@ class LoadManager {
     };
   }
 
-  // Homes switched on that read their meter through api_solar
-  feedHomes() {
-    return [...this.homes].filter(([, h]) => h.cfg.enabled && h.cfg.apiSolarStation).map(([homeId, h]) => ({ homeId, stationCode: h.cfg.apiSolarStation }));
+  // Homes with the site limit on (api_solar reads the meters of those linked to a station)
+  enabledHomeIds() {
+    return [...this.homes].filter(([, h]) => h.cfg.enabled).map(([homeId]) => homeId);
   }
 
-  // The last api_solar result for a home: { raw, kw, meterAt } or { error }, shown on the dashboard
+  // The meter picked for a home whose station has several, or ''
+  meterChoice(homeId) {
+    return this._home(homeId).cfg.apiSolarMeter || '';
+  }
+
+  // The last api_solar result for a home: { raw, kw, meterAt, signConfirmed, meters } or { error }, for the dashboard
   feedResult(homeId, result) {
     this._home(homeId).feed = { ...result, at: new Date().toISOString() };
   }
@@ -172,7 +177,7 @@ class LoadManager {
       next[k] = kind === 'boolean' ? Boolean(partial[k]) : kind === 'string' ? String(partial[k]).trim() : Number(partial[k]);
       if (kind === 'number' && !Number.isFinite(next[k])) throw httpError(400, `${k} must be a number`);
     }
-    if (next.apiSolarStation && !/^[A-Za-z0-9=_.:-]{1,64}$/.test(next.apiSolarStation)) throw httpError(400, 'station code: letters, digits and = _ . : - (e.g. NE=12345678)');
+    if (next.apiSolarMeter && !/^\d{1,19}$/.test(next.apiSolarMeter)) throw httpError(400, 'meter: its device ID (digits)');
     if (next.enabled && !(next.siteLimitKw > 0 && next.siteLimitKw <= 10000)) throw httpError(400, 'site limit: more than 0 and at most 10000 kW');
     if (!(next.fallbackKw >= 0 && next.fallbackKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'fallback: 0 up to the site limit');
     if (!(next.minCushionKw >= 0 && next.minCushionKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'cushion: 0 up to the site limit');
