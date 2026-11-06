@@ -4,7 +4,7 @@ import { useLiveEvent, useResource, useTick } from '../../hooks';
 import { ChargeFlow, chargerState, Dialog, Empty, ErrorBox, Field, fmtDuration, fmtKw, fmtKwh, Loading, OneTimeSecret, StateMark, useAction } from '../../ui';
 import { can } from '../../perm';
 
-function ChargerCard({ c, session, home, user, onChanged }) {
+function ChargerCard({ c, session, home, user, onChanged, wide = false }) {
   const [run, busy] = useAction();
   const st = chargerState(c);
   const admin = can(user, 'chargers.control');
@@ -16,12 +16,14 @@ function ChargerCard({ c, session, home, user, onChanged }) {
   const stop = () => run(() => siteCommand(home, driver ? { cmd: 'driver.stop', charge_point: c.id } : { cmd: 'ocpp.stop', charge_point: c.id }), r => r.msg).then(onChanged);
 
   return (
-    <article className={`charger-card charger-${st.key}`}>
+    <article className={`charger-card charger-${st.key}${wide ? ' charger-card-wide' : ''}`}>
       <header className="charger-card-head">
         <h3>{driver ? c.name : <a href={`#/chargers/${encodeURIComponent(c.id)}`}>{c.name}</a>}</h3>
         <StateMark state={st} />
       </header>
+      <div className="charger-card-body">
       <ChargeFlow state={st} />
+      <div className="charger-card-main">
       {st.key === 'charging' ? (
         <div className="readout">
           <span className="readout-value">{fmtKw(c.kw)}<span className="readout-unit">kW</span></span>
@@ -39,7 +41,14 @@ function ChargerCard({ c, session, home, user, onChanged }) {
           {st.key === 'charging' && (admin || mine) && <button className="btn" disabled={busy} onClick={stop}>Stop charging</button>}
         </div>
       )}
-      {!driver && <p className="tiny">ID {c.id}{c.model ? ` · ${c.vendor} ${c.model}` : ''}{c.firmware ? ` · firmware ${c.firmware}` : ''}</p>}
+      </div>
+      </div>
+      {!driver && (
+        <p className="tiny">
+          {[`Up to ${fmtKw(c.maxKw)} kW, ${(c.phases || 3) === 1 ? '1 phase' : '3 phases'}`, `ID ${c.id}`, c.model && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`].filter(Boolean).join(' · ')}
+          {wide && <> · <a href={`#/chargers/${encodeURIComponent(c.id)}`}>Charger details and log</a></>}
+        </p>
+      )}
     </article>
   );
 }
@@ -115,9 +124,9 @@ export default function Chargers({ home, user }) {
           {can(user, 'chargers.manage') ? 'Add the charger here, then enter the address and password it shows into the charger.' : 'The operator adds the charger when it is installed.'}
         </Empty>
       ) : (
-        <div className="charger-grid">
+        <div className={list.data.length === 1 ? 'charger-single' : 'charger-grid'}>
           {list.data.map(c => (
-            <ChargerCard key={c.id} c={c} home={home} user={user} onChanged={active.reload}
+            <ChargerCard key={c.id} c={c} home={home} user={user} onChanged={active.reload} wide={list.data.length === 1}
               session={(active.data || []).filter(s => s.chargerId === c.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]} />
           ))}
         </div>

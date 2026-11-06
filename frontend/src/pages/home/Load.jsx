@@ -9,7 +9,7 @@ import { can } from '../../perm';
 // what is happening now, the limits, then where the meter reading comes from.
 
 const MODE = {
-  active: 'Sharing the spare power between the cars',
+  active: 'Keeping the home under its limit',
   'no reading': 'No meter reading yet, so the chargers share the safe fallback',
   stale: 'The last meter reading is too old, so the chargers share the safe fallback',
 };
@@ -34,7 +34,7 @@ function Status({ config, status, admin }) {
         <>
           <p>
             <span className="readout-value limit-value">{fmtKw(status.spareKw)}<span className="readout-unit">kW</span></span>
-            <span className="quiet"> for the cars now. {MODE[status.mode] || status.mode}.</span>
+            <span className="quiet"> {status.chargers?.length === 1 ? 'for the charger now' : 'for the cars now'}. {MODE[status.mode] || status.mode}.</span>
           </p>
           <dl className="facts-grid">
             <div><dt>Cars drawing now</dt><dd>{fmtKw(status.carsKw)} kW</dd></div>
@@ -43,7 +43,10 @@ function Status({ config, status, admin }) {
             <div><dt>Last meter reading</dt><dd>{status.reading ? `${fmtKw(status.reading.kw)} kW, ${fmtAgo(status.reading.at)}` : 'none yet'}</dd></div>
             <div><dt>Safe floor per charger</dt><dd>{fmtKw(status.floorKw)} kW</dd></div>
           </dl>
-          {status.chargers?.length > 0 && (
+          {status.chargers?.length === 1 && (
+            <p className="quiet">{status.chargers[0].name} may draw up to {fmtKw(status.chargers[0].limitKw)} kW now{status.chargers[0].paused ? ': paused, not enough spare power' : status.chargers[0].charging ? `, and is drawing ${fmtKw(status.chargers[0].nowKw)} kW` : ', no car charging'}.</p>
+          )}
+          {status.chargers?.length > 1 && (
             <div className="table-wrap">
               <table className="table">
                 <thead><tr><th scope="col">Charger</th><th scope="col" className="num">Limit now</th><th scope="col">State</th></tr></thead>
@@ -205,7 +208,7 @@ export default function Load({ home, user }) {
           <h2 id="h-limits" className="section-title">Limits</h2>
           <label className="check">
             <input type="checkbox" checked={v.enabled} onChange={set('enabled')} />
-            <span>Keep this home under its limit<span className="hint"> The chargers with a car share what the building leaves, minus a safety cushion. A lower session limit on a charger still applies.</span></span>
+            <span>Keep this home under its limit<span className="hint"> The charger gets what the building leaves, minus a safety cushion (several chargers share it). A lower session limit on a charger still applies.</span></span>
           </label>
           <div className="row-2">
             <Field label="Site limit (kW)" hint="The most the whole home may draw, e.g. its main supply">

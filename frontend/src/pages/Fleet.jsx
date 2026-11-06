@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useLiveEvent, useResource, useTick } from '../hooks';
-import { chargerState, Empty, ErrorBox, fmtAgo, fmtKw, fmtKwh, Loading, StateMark } from '../ui';
+import { ChargeFlow, chargerState, Empty, ErrorBox, fmtAgo, fmtKw, fmtKwh, Loading, StateMark } from '../ui';
 import { HomeForm } from './HomeForm';
 import PendingChargers from './PendingChargers';
 import { can } from '../perm';
@@ -29,6 +29,25 @@ function Summary({ homes, attention }) {
   );
 }
 
+// The usual home: one charger, shown with its picture, state and latest charge
+function OneCharger({ c }) {
+  const st = chargerState(c);
+  const last = c.lastSession;
+  return (
+    <a className="home-charger" href={`#/chargers/${encodeURIComponent(c.id)}`}>
+      <ChargeFlow state={st} />
+      <span className="home-charger-text">
+        <StateMark state={st} />
+        <span className="chip-detail">
+          {st.key === 'charging' ? <span className="meter">{st.detail}</span> : st.detail}
+          {last && st.key !== 'charging' && <span className="quiet">{st.detail ? '. ' : ''}Last charge {fmtAgo(last.startedAt)}, {fmtKwh(last.energyKwh)} kWh</span>}
+        </span>
+        <span className="tiny">{c.name}</span>
+      </span>
+    </a>
+  );
+}
+
 function HomeRow({ home }) {
   const problems = [];
   const faults = home.chargers.filter(c => c.connectionState === 'connected' && c.status === 'fault');
@@ -45,6 +64,8 @@ function HomeRow({ home }) {
       {problems.length > 0 && <p className="home-problems">{problems.join(' · ')}</p>}
       {home.chargers.length === 0 ? (
         <p className="quiet">No charger added yet.</p>
+      ) : home.chargers.length === 1 ? (
+        <OneCharger c={home.chargers[0]} />
       ) : (
         <ul className="charger-strip">
           {home.chargers.map(c => {

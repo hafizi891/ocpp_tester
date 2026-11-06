@@ -256,7 +256,12 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .kpi-alert .kpi-value { color: var(--red); }
 
 /* ---------------------------------------------------------------- fleet */
-.home-list { display: flex; flex-direction: column; gap: 10px; }
+/* Homes as cards in a grid: most homes have one charger, shown with its picture */
+.home-list { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.home-charger { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 10px; background: var(--raised); text-decoration: none; color: var(--text); min-height: 44px; }
+.home-charger:hover { outline: 1px solid var(--text-3); color: var(--text); }
+.home-charger .flow { flex: 0 0 120px; }
+.home-charger-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .home-row { padding: 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 10px; }
 .home-row-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .home-name { font-size: 17px; font-weight: 500; text-decoration: none; }
@@ -273,6 +278,12 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 
 /* ---------------------------------------------------------------- chargers */
 .charger-grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.charger-card-body, .charger-card-main { display: flex; flex-direction: column; gap: 14px; }
+/* A home's only charger: one wide card, picture beside the reading and the actions */
+.charger-card-wide { padding: 24px; }
+.charger-card-wide .charger-card-body { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 20px 40px; }
+.charger-card-wide .flow { flex: 0 1 280px; max-width: 280px; }
+.charger-card-wide .charger-card-main { flex: 1 1 260px; }
 .charger-card { padding: 18px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 14px; }
 .charger-card.charger-charging, .charger-now.charger-charging { border-color: var(--grid-dim); box-shadow: inset 3px 0 0 var(--grid); }
 .charger-card.charger-fault, .charger-now.charger-fault { border-color: var(--red); }
