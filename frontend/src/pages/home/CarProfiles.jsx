@@ -105,8 +105,10 @@ export default function CarProfiles({ home, user }) {
 
   return (
     <section className="stack">
-      <p className="hint">A profile sets the charging power and, if wanted, the hours the car may charge. Applying it replaces the charger's current session limit; the charger keeps it after a restart.</p>
-      {admin && <div className="actions-left"><button className="btn" onClick={() => setEditing({})}>Add profile</button></div>}
+      <div className="toolbar">
+        <p className="hint">A profile sets the charging power and, if wanted, the hours the car may charge. Applying it replaces the charger's current session limit; the charger keeps it after a restart.</p>
+        {admin && <button className="btn" onClick={() => setEditing({})}>Add profile</button>}
+      </div>
       {/* Why Apply may be unavailable: say it instead of a greyed-out button with no reason */}
       {canApply && chargers.error && !chargers.data && <ErrorBox error={chargers.error} retry={chargers.reload} />}
       {canApply && chargers.data?.length === 0 && profiles.data.length > 0 && <p className="hint">This home has no charger yet, so a profile cannot be applied.</p>}

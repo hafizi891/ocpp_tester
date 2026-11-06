@@ -62,12 +62,14 @@ export default function Cards({ home, user }) {
 
   return (
     <section className="stack">
-      <p className="hint">
-        {home.openAuth
-          ? 'This home accepts any card. Cards listed here can be blocked or given an end date.'
-          : "Only these cards and the home's driver accounts can start charging."}
-      </p>
-      {admin && <div className="actions-left"><button className="btn" onClick={() => setEditing({})}>Add card</button></div>}
+      <div className="toolbar">
+        <p className="hint">
+          {home.openAuth
+            ? 'This home accepts any card. Cards listed here can be blocked or given an end date.'
+            : "Only these cards and the home's driver accounts can start charging."}
+        </p>
+        {admin && <button className="btn" onClick={() => setEditing({})}>Add card</button>}
+      </div>
       {cards.data.length === 0 ? (
         <Empty title="No cards listed">Drivers' account cards work without being listed here.</Empty>
       ) : (

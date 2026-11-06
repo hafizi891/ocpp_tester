@@ -46,10 +46,10 @@ export default function Home({ id, tab, user }) {
             {[h.address, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`]
               .filter(Boolean).join(' · ')}
           </p>
+          {can(user, 'homes.join_code') && <JoinCode home={h} user={user} />}
         </div>
         {admin && <button className="btn" onClick={() => setEditing(true)}>Edit home</button>}
       </div>
-      {can(user, 'homes.join_code') && <JoinCode home={h} user={user} />}
       <Tabs tabs={tabs} current={current} base={`#/homes/${h.id}`} />
       {current === 'chargers' && <Chargers home={h} user={user} />}
       {current === 'sessions' && <Sessions home={h} user={user} />}

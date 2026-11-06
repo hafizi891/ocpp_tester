@@ -101,7 +101,7 @@ export default function Users({ user: me }) {
                     {u.email && <div className="quiet">{u.email}</div>}
                   </td>
                   <td>{u.roleLabel || u.role}</td>
-                  <td className="mono">{u.idTag || <span className="quiet">not added yet</span>}</td>
+                  <td>{u.idTag ? <span className="mono">{u.idTag}</span> : <span className="quiet">not added yet</span>}</td>
                   <td>{needsHomes(roles.data, u.role) ? homeNames(u.homes) || 'none yet' : 'All homes'}</td>
                   <td className="row-actions">
                     {manages(u.role) && <button className="btn btn-small btn-ghost" onClick={() => setEditing(u)}>Edit</button>}

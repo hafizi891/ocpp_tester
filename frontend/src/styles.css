@@ -223,10 +223,9 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .secret-value { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 
 /* Home join code band, between the home's title and its tabs */
-.join-code { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.join-code-text { flex: 1 1 280px; min-width: 0; }
-.join-code-text .section-title { margin: 0 0 4px; }
-.join-code-value { font-family: ui-monospace, Consolas, monospace; font-size: 18px; letter-spacing: .08em; padding: 4px 10px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); }
+/* Homeowner sign-up code: one line under the home's name */
+.join-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 14px; }
+.join-code-value { font-family: ui-monospace, Consolas, monospace; font-size: 15px; letter-spacing: .08em; padding: 2px 8px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); }
 
 /* ---------------------------------------------------------------- sign in */
 /* One card, centred on the plain page background */
@@ -286,17 +285,16 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .readout-unit { font-size: 16px; font-weight: 500; color: var(--text-2); margin-left: 6px; letter-spacing: 0; }
 .readout-side { color: var(--text-2); }
 
-.control-groups { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.control-group { padding: 18px; border-radius: var(--r-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-.control-group .section-title { margin: 0; }
-.control-group .inline-form { width: 100%; }
+/* A tab's purpose on the left, its one action on the right */
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.toolbar .hint { flex: 1 1 320px; max-width: 72ch; }
 
 /* ---------------------------------------------------------------- tables, lists, figures */
 /* relative: hidden screen-reader labels in the table stay inside the scroll box */
 .table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--border-soft); border-radius: var(--r-md); }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; font-weight: 500; color: var(--text-2); padding: 12px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-.table td { padding: 12px 14px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+.table td { padding: 12px 14px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
 .table tbody tr:last-child td { border-bottom: 0; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -312,6 +310,20 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .figures .meter { font-family: var(--display); font-size: 32px; font-weight: 700; letter-spacing: -0.3px; }
 .facts { display: flex; flex-direction: column; gap: 12px; }
 .facts dt { color: var(--text-2); font-size: 14px; }
+/* Label above value, laid out in columns: a charger's or a site's key numbers at a glance */
+.facts-grid { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.facts-grid dt { color: var(--text-2); font-size: 13px; }
+.facts-grid dd { font-weight: 500; overflow-wrap: anywhere; }
+
+/* One white panel per job on a page (status, controls, setup, log): the same edge and padding
+   everywhere, so a page reads as a few clear blocks instead of loose buttons on grey */
+.panel { padding: 20px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.panel-head .section-title, .panel > .section-title { margin: 0; color: var(--text); font-size: 16px; }
+.panel-sub { border-top: 1px solid var(--border-soft); padding-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.panel-sub h3 { font-size: 14px; color: var(--text-2); }
+/* Two panels side by side on wide screens, stacked on narrow ones */
+.panel-pair { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
 
 .bars svg { width: 100%; height: 180px; display: block; border-bottom: 1px solid var(--border); }
 .bar { fill: var(--grid); }
@@ -322,9 +334,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .bars-days li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-variant-numeric: tabular-nums; }
 
 /* Site limit panel (Load.jsx): navy while on, because it is a limit the chargers obey */
-.limit-now { padding: 18px; border-radius: var(--r-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-.limit-label { font-weight: 500; }
-.limit-on { background: var(--surface); }
+.limit-label { font-weight: 500; font-family: var(--display); font-size: 16px; }
 .limit-on .limit-label, .limit-on .limit-value { color: var(--navy); }
 
 /* ---------------------------------------------------------------- OCPP log */

@@ -22,23 +22,21 @@ function Controls({ c, home, session, canRestart }) {
     if (r) setLimit(r.data);
   }
 
-  if (!online) {
-    return <p className="notice">The charger is offline, so it cannot take commands. {c.lastSeen ? `It was last seen ${fmtAgo(c.lastSeen)}.` : 'It has never connected: enter the server address and password in the charger.'}</p>;
-  }
+  if (!online) return null;   // the status card says why there are no controls
 
   return (
-    <div className="control-groups">
-      <section className="control-group" aria-labelledby="h-charging">
-        <h2 id="h-charging" className="section-title">Charging</h2>
+    <section className="panel" aria-labelledby="h-controls">
+      <h2 id="h-controls" className="section-title">Controls</h2>
+      <div className="actions-left">
         {session
           ? <button className="btn" disabled={busy} onClick={() => send({ cmd: 'ocpp.stop' })}>Stop charging</button>
           : <button className="btn btn-primary" disabled={busy || c.status === 'fault'} onClick={() => send({ cmd: 'ocpp.start' })}>Start charging</button>}
-        <p className="hint">A start from here uses the card GUEST.</p>
-      </section>
+        <span className="hint">A start from here uses the card GUEST.</span>
+      </div>
 
-      <section className="control-group" aria-labelledby="h-limit">
-        <h2 id="h-limit" className="section-title">Power limit</h2>
-        <form className="inline-form" onSubmit={e => { e.preventDefault(); send({ cmd: 'ocpp.set_limit', kw: Number(kw), phases: 3 }); }}>
+      <div className="panel-sub">
+        <h3>Session power limit</h3>
+        <form className="inline-form" onSubmit={e => { e.preventDefault(); send({ cmd: 'ocpp.set_limit', kw: Number(kw), phases: c.phases || 3 }); }}>
           <Field label="Limit (kW)">
             {id => <input id={id} type="number" min="1" max={c.maxKw} step="0.1" value={kw} onChange={e => setKw(e.target.value)} required />}
           </Field>
@@ -55,14 +53,15 @@ function Controls({ c, home, session, canRestart }) {
               : 'No limit: the charger can use its full power.'}
           </p>
         )}
-      </section>
+      </div>
 
       {canRestart && (
-        <section className="control-group" aria-labelledby="h-restart">
-          <h2 id="h-restart" className="section-title">Restart</h2>
-          <button className="btn" disabled={busy} onClick={() => setRestarting(true)}>Restart charger</button>
-          <p className="hint">A soft restart. It reconnects within a minute or two.</p>
-        </section>
+        <div className="panel-sub">
+          <div className="actions-left">
+            <button className="btn" disabled={busy} onClick={() => setRestarting(true)}>Restart charger</button>
+            <span className="hint">A soft restart; it reconnects within a minute or two.</span>
+          </div>
+        </div>
       )}
 
       <Confirm open={restarting} title="Restart the charger?" confirmLabel="Restart" busy={busy}
@@ -70,7 +69,7 @@ function Controls({ c, home, session, canRestart }) {
         onConfirm={() => send({ cmd: 'ocpp.reset', type: 'Soft', confirm: true }).then(() => setRestarting(false))}>
         <p>{session ? 'A car is charging. The session ends when the charger restarts.' : 'The charger is unavailable for a minute or two.'}</p>
       </Confirm>
-    </div>
+    </section>
   );
 }
 
@@ -89,12 +88,22 @@ function ChargerSettings({ c, onChanged }) {
   }
 
   return (
-    <section className="stack" aria-labelledby="h-settings">
-      <h2 id="h-settings" className="section-title">Charger settings</h2>
-      <div className="actions-left">
-        <button className="btn" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) }); setEditing(true); }}>Rename or change power</button>
-        <button className="btn" onClick={() => setAskPassword(true)}>New charger password</button>
-        <button className="btn btn-ghost" onClick={() => setRemoving(true)}>Remove charger</button>
+    <section className="panel" aria-labelledby="h-settings">
+      <div className="panel-head">
+        <h2 id="h-settings" className="section-title">Setup</h2>
+        <button className="btn btn-small" onClick={() => { setF({ name: c.name, maxKw: String(c.maxKw), phases: String(c.phases || 3) }); setEditing(true); }}>Edit</button>
+      </div>
+      <dl className="facts-grid">
+        <div><dt>Max power (hard limit)</dt><dd>{fmtKw(c.maxKw)} kW</dd></div>
+        <div><dt>Wired for</dt><dd>{(c.phases || 3) === 1 ? '1 phase' : '3 phases'}</dd></div>
+        <div><dt>OCPP password</dt><dd>{c.hasPassword ? 'set' : 'not set, so it cannot connect'}</dd></div>
+        <div><dt>Last restart</dt><dd>{c.lastBoot ? fmtDateTime(c.lastBoot) : 'not yet'}</dd></div>
+      </dl>
+      <div className="panel-sub">
+        <div className="actions-left">
+          <button className="btn" onClick={() => setAskPassword(true)}>New charger password</button>
+          <button className="btn btn-ghost" onClick={() => setRemoving(true)}>Remove charger</button>
+        </div>
       </div>
 
       <Dialog title="Charger settings" open={editing} onClose={() => setEditing(false)}>
@@ -148,6 +157,7 @@ function OcppLog({ c }) {
   const live = useContext(LiveContext);
   const log = useResource(() => api(`/chargers/${encodeURIComponent(c.id)}/messages?limit=60`), [c.id]);
   const [open, setOpen] = useState(null);
+  const [all, setAll] = useState(false);
 
   useEffect(() => {
     const s = live?.socket;
@@ -160,14 +170,17 @@ function OcppLog({ c }) {
   useLiveEvent('message', m => m.chargePointId === c.id && log.setData(d => [{ ...m, id: `live-${m.ts}-${Math.random()}` }, ...(d || [])].slice(0, 200)));
 
   return (
-    <section className="stack" aria-labelledby="h-log">
-      <h2 id="h-log" className="section-title">OCPP messages</h2>
+    <section className="panel" aria-labelledby="h-log">
+      <div className="panel-head">
+        <h2 id="h-log" className="section-title">OCPP messages</h2>
+        {log.data?.length > 15 && <button className="btn btn-small btn-ghost" onClick={() => setAll(!all)}>{all ? 'Show the latest 15' : `Show all ${log.data.length}`}</button>}
+      </div>
       {log.error && !log.data && <ErrorBox error={log.error} retry={log.reload} />}
       {!log.data && !log.error && <Loading what="messages" />}
       {log.data && log.data.length === 0 && <Empty title="No messages yet">They appear here as soon as the charger connects.</Empty>}
       {log.data && log.data.length > 0 && (
         <ol className="log">
-          {log.data.map(m => (
+          {(all ? log.data : log.data.slice(0, 15)).map(m => (
             <li key={m.id} className={`log-row log-${m.direction}`}>
               <button className="log-line" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>
                 <span className="log-time">{new Date(m.ts).toLocaleTimeString()}</span>
@@ -211,9 +224,7 @@ export default function Charger({ id, user }) {
           <a className="crumb" href={`#/homes/${home.data.id}`}>{home.data.name}</a>
           <h1>{c.name}</h1>
           <p className="quiet">
-            {[`ID ${c.id}`, c.vendor && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`,
-              c.connectionState === 'connected' ? `connected, last message ${fmtAgo(c.lastSeen)}` : `offline, last seen ${fmtAgo(c.lastSeen)}`]
-              .filter(Boolean).join(' · ')}
+            {[`ID ${c.id}`, c.vendor && `${c.vendor} ${c.model}`, c.firmware && `firmware ${c.firmware}`].filter(Boolean).join(' · ')}
           </p>
         </div>
         <StateMark state={st} />
@@ -225,14 +236,19 @@ export default function Charger({ id, user }) {
             <span className="readout-value">{fmtKw(c.kw)}<span className="readout-unit">kW</span></span>
             {session && <span className="readout-side">{fmtKwh(session.energyKwh)} kWh in {fmtDuration(session.startedAt)} · card {session.user || session.idTag}</span>}
           </div>
+        ) : c.connectionState !== 'connected' ? (
+          <p className="charger-detail">
+            {c.lastSeen ? `Offline: last seen ${fmtAgo(c.lastSeen)}, so it cannot take commands.` : "Never connected: enter the server address and its password in the charger's OCPP settings."}
+          </p>
         ) : (
           <p className="charger-detail">{st.label}{st.detail ? `: ${st.detail}` : ''}. Up to {fmtKw(c.maxKw)} kW.</p>
         )}
-        {c.lastBoot && <p className="tiny">Last restart {fmtDateTime(c.lastBoot)}</p>}
       </div>
 
-      {can(user, 'chargers.control') && <Controls c={c} home={home.data} session={session} canRestart={can(user, 'chargers.maintain')} />}
-      {can(user, 'chargers.manage') && <ChargerSettings c={c} onChanged={charger.setData} />}
+      <div className="panel-pair">
+        {can(user, 'chargers.control') && <Controls c={c} home={home.data} session={session} canRestart={can(user, 'chargers.maintain')} />}
+        {can(user, 'chargers.manage') && <ChargerSettings c={c} onChanged={charger.setData} />}
+      </div>
       {can(user, 'ocpp.log') && <OcppLog c={c} />}
     </div>
   );

@@ -25,26 +25,23 @@ export default function JoinCode({ home, user }) {
   };
   const copy = () => navigator.clipboard?.writeText(value).then(() => toast('Join code copied'), () => toast('Copy failed: select the text instead', 'error'));
 
+  // One line under the home's name, not a band above every tab: it matters at installation, not daily
   return (
-    <section className="join-code" aria-labelledby="h-join">
-      <div className="join-code-text">
-        <h2 id="h-join" className="section-title">Homeowner sign-up</h2>
-        <p className="hint">
-          {value
-            ? 'Homeowners make their own account in the EV Charging app with this code and their email address.'
-            : 'Off: homeowners cannot make their own account for this home. Staff can still add them on the Users page.'}
-        </p>
-      </div>
-      <div className="actions-left">
-        {value && <code className="join-code-value" aria-label="Join code">{value}</code>}
-        {value && <button className="btn btn-small" onClick={copy}>Copy</button>}
-        {manage && (value
-          ? <>
-              <button className="btn btn-small btn-ghost" onClick={() => setAsking('new')}>New code</button>
-              <button className="btn btn-small btn-ghost" onClick={() => setAsking('off')}>Turn off</button>
-            </>
-          : <button className="btn btn-small" disabled={busy} onClick={() => change(false)}>Turn on</button>)}
-      </div>
+    <div className="join-line">
+      {value ? (
+        <>
+          <span className="quiet">Homeowner sign-up code (EV Charging app)</span>
+          <code className="join-code-value" aria-label="Join code">{value}</code>
+          <button className="btn btn-small" onClick={copy}>Copy</button>
+          {manage && <button className="btn btn-small btn-ghost" onClick={() => setAsking('new')}>New code</button>}
+          {manage && <button className="btn btn-small btn-ghost" onClick={() => setAsking('off')}>Turn off</button>}
+        </>
+      ) : (
+        <>
+          <span className="quiet">Homeowner sign-up is off: staff add homeowners on the Users page.</span>
+          {manage && <button className="btn btn-small" disabled={busy} onClick={() => change(false)}>Turn on</button>}
+        </>
+      )}
 
       <Confirm open={asking === 'new'} title="Make a new join code?" confirmLabel="Make new code" busy={busy}
         onClose={() => setAsking(null)} onConfirm={() => change(false)}>
@@ -54,6 +51,6 @@ export default function JoinCode({ home, user }) {
         onClose={() => setAsking(null)} onConfirm={() => change(true)}>
         <p>Nobody can make a new account for {home.name} in the app until you turn it on again, which makes a new code. Existing accounts keep working.</p>
       </Confirm>
-    </section>
+    </div>
   );
 }

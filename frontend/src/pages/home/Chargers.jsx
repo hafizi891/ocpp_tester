@@ -103,7 +103,12 @@ export default function Chargers({ home, user }) {
 
   return (
     <section className="stack">
-      {can(user, 'chargers.manage') && <div className="actions-left"><button className="btn" onClick={() => setAdding(true)}>Add charger</button></div>}
+      {can(user, 'chargers.manage') && (
+        <div className="toolbar">
+          <p className="hint">New chargers also appear by themselves on the Fleet page, waiting for approval, once they connect.</p>
+          <button className="btn" onClick={() => setAdding(true)}>Add charger</button>
+        </div>
+      )}
       {list.data.length === 0 ? (
         <Empty title="No charger in this home yet">
           {can(user, 'chargers.manage') ? 'Add the charger here, then enter the address and password it shows into the charger.' : 'The operator adds the charger when it is installed.'}
