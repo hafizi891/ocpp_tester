@@ -80,6 +80,7 @@ class OcppHub extends EventEmitter {
       hasPassword: c.hasPassword, protocol: c.protocol,
       connectionState: c.connectionState, lastSeen: c.lastSeen, lastBoot: c.lastBoot, lastMessage: c.lastMessage,
       firmwareStatus: c.firmwareStatus, diagnosticsStatus: c.diagnosticsStatus,
+      meter: c.meter || null,   // latest MeterValues per phase (ocpp/meter.js), for the live meter
       endpoint: `/ocpp/${c.id}`, pendingCommands: c.outbox.length + (c.inflight ? 1 : 0),
     };
   }

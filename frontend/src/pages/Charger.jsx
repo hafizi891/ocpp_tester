@@ -154,6 +154,61 @@ function ChargerSettings({ c, onChanged }) {
   );
 }
 
+// The charger's latest MeterValues, per phase (backend ocpp/meter.js). Chargers usually send them
+// every few seconds while charging only, so outside a session this is the last one.
+const fmt = (v, digits = 1) => (v == null ? '-' : Number(v).toFixed(digits));
+function LiveMeter({ c }) {
+  const m = c.meter;
+  if (!m) return null;
+  const phases = Object.entries(m.phases || {});
+  const t = m.total || {};
+  const extra = [
+    t.energy_kwh != null && ['Meter reading', `${fmt(t.energy_kwh, 2)} kWh`],
+    t.current_offered != null && ['Current offered to the car', `${fmt(t.current_offered)} A`],
+    t.temperature_c != null && ['Charger temperature', `${fmt(t.temperature_c, 0)} °C`],
+    t.soc_pct != null && ['Car battery', `${fmt(t.soc_pct, 0)} %`],
+    t.frequency_hz != null && ['Frequency', `${fmt(t.frequency_hz, 2)} Hz`],
+  ].filter(Boolean);
+  return (
+    <section className="panel" aria-labelledby="h-meter">
+      <div className="panel-head">
+        <h2 id="h-meter" className="section-title">Live meter</h2>
+        <span className="tiny">measured {fmtAgo(m.at)}{c.status !== 'active' ? ', during the last charge' : ''}</span>
+      </div>
+      {phases.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th scope="col">Phase</th><th scope="col" className="num">Voltage</th><th scope="col" className="num">Current</th><th scope="col" className="num">Power</th></tr></thead>
+            <tbody>
+              {phases.map(([name, p]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td className="num">{fmt(p.voltage)} V</td>
+                  <td className="num">{fmt(p.current)} A</td>
+                  {/* A single-phase charger often sends only its total: that is this phase's power */}
+                  <td className="num">{(p.power_kw ?? (phases.length === 1 ? t.power_kw : null)) == null ? '-' : `${fmt(p.power_kw ?? t.power_kw, 2)} kW`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <dl className="facts-grid">
+          <div><dt>Voltage</dt><dd>{fmt(t.voltage)} V</dd></div>
+          <div><dt>Current</dt><dd>{fmt(t.current)} A</dd></div>
+          <div><dt>Power</dt><dd>{t.power_kw == null ? '-' : `${fmt(t.power_kw, 2)} kW`}</dd></div>
+        </dl>
+      )}
+      {(phases.length > 0 && t.power_kw != null) || extra.length ? (
+        <dl className="facts-grid">
+          {phases.length > 0 && t.power_kw != null && <div><dt>Total power</dt><dd>{fmt(t.power_kw, 2)} kW</dd></div>}
+          {extra.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+      ) : null}
+    </section>
+  );
+}
+
 function OcppLog({ c }) {
   const live = useContext(LiveContext);
   const log = useResource(() => api(`/chargers/${encodeURIComponent(c.id)}/messages?limit=60`), [c.id]);
@@ -246,6 +301,8 @@ export default function Charger({ id, user }) {
           <p className="charger-detail">{st.label}{st.detail ? `: ${st.detail}` : ''}. Up to {fmtKw(c.maxKw)} kW.</p>
         )}
       </div>
+
+      <LiveMeter c={c} />
 
       <div className="panel-pair">
         {can(user, 'chargers.control') && <Controls c={c} home={home.data} session={session} canRestart={can(user, 'chargers.maintain')} />}

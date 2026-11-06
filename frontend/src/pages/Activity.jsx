@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useResource } from '../hooks';
-import { Empty, ErrorBox, fmtDateTime, Loading } from '../ui';
+import { Empty, ErrorBox, Field, fmtDateTime, Loading } from '../ui';
 
 // Who did what: the server's audit log, for all homes or one, as sentences staff can read.
 // The server stores an action key and a detail object; this turns both into plain words.
@@ -112,29 +113,90 @@ function sentence(action, detail) {
   }
 }
 
+const KINDS = [
+  ['', 'Everything'], ['commands', 'Charger commands'], ['chargers', 'Chargers and sessions'], ['sitelimit', 'Site limit'],
+  ['cards', 'Cards'], ['profiles', 'Car profiles'], ['homes', 'Homes'], ['accounts', 'Accounts'], ['signin', 'Sign-ins and passwords'], ['setup', 'Setup'],
+];
+const NO_FILTER = { kind: '', actor: '', from: '', to: '', q: '' };
+
+// Filters go to the server, so they search the whole log, not only the latest entries
+function query({ kind, actor, from, to, q }, homeId) {
+  const p = new URLSearchParams({ limit: '300' });
+  if (homeId) p.set('homeId', homeId);
+  if (kind) p.set('kind', kind);
+  if (actor.trim()) p.set('actor', actor.trim());
+  // Whole days in the viewer's own time zone: from their midnight to the midnight after "to"
+  if (from) p.set('from', new Date(`${from}T00:00`).toISOString());
+  if (to) { const end = new Date(`${to}T00:00`); end.setDate(end.getDate() + 1); p.set('to', end.toISOString()); }
+  if (q.trim()) p.set('q', q.trim());
+  return p.toString();
+}
+
 export default function Activity({ homeId, embedded }) {
-  const rows = useResource(() => api(`/audit?limit=200${homeId ? `&homeId=${homeId}` : ''}`), [homeId]);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [search, setSearch] = useState('');
+  // The text search waits for a pause in typing instead of asking the server on every key
+  useEffect(() => {
+    const t = setTimeout(() => setFilter(f => (f.q === search ? f : { ...f, q: search })), 400);
+    return () => clearTimeout(t);
+  }, [search]);
+  const qs = query(filter, homeId);
+  const rows = useResource(() => api(`/audit?${qs}`), [qs]);
+  const [actors, setActors] = useState([]);
+  useEffect(() => {
+    if (rows.data?.length) setActors(a => [...new Set([...a, ...rows.data.map(r => r.actor).filter(Boolean)])].sort());
+  }, [rows.data]);
+  const set = k => e => setFilter({ ...filter, [k]: e.target.value });
+  const filtered = qs !== query(NO_FILTER, homeId);
+
+  const bar = (
+    <form className="filter-bar" role="search" aria-label="Filter the activity" onSubmit={e => e.preventDefault()}>
+      <Field label="Type">
+        {id => <select id={id} value={filter.kind} onChange={set('kind')}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
+      </Field>
+      <Field label="Who">
+        {id => (
+          <>
+            <input id={id} list={`${id}-people`} value={filter.actor} onChange={set('actor')} placeholder="Anyone" />
+            <datalist id={`${id}-people`}>{actors.map(a => <option key={a} value={a} />)}</datalist>
+          </>
+        )}
+      </Field>
+      <Field label="From">{id => <input id={id} type="date" value={filter.from} max={filter.to || undefined} onChange={set('from')} />}</Field>
+      <Field label="To">{id => <input id={id} type="date" value={filter.to} min={filter.from || undefined} onChange={set('to')} />}</Field>
+      <Field label="Search">{id => <input id={id} type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Card, charger, setting..." />}</Field>
+      {filtered && <button type="button" className="btn btn-ghost" onClick={() => { setFilter(NO_FILTER); setSearch(''); }}>Clear filters</button>}
+    </form>
+  );
+
   const body = (() => {
     if (rows.error && !rows.data) return <ErrorBox error={rows.error} retry={rows.reload} />;
     if (!rows.data) return <Loading what="activity" />;
-    if (!rows.data.length) return <Empty title="Nothing recorded yet">Sign-ins, changes and commands appear here.</Empty>;
+    if (!rows.data.length) {
+      return filtered
+        ? <Empty title="Nothing matches these filters">Widen the dates, or clear the filters.</Empty>
+        : <Empty title="Nothing recorded yet">Sign-ins, changes and commands appear here.</Empty>;
+    }
     return (
-      <div className="table-wrap">
-        <table className="table">
-          <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What happened</th></tr></thead>
-          <tbody>
-            {rows.data.map(r => (
-              <tr key={r.id}>
-                <td>{fmtDateTime(r.ts)}</td>
-                <td>{r.actor || 'system'}</td>
-                <td className="wrap">{sentence(r.action, r.detail)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <>
+        <p className="tiny">{rows.data.length === 300 ? 'The latest 300 matching entries. Narrow the filters to see older ones.' : `${rows.data.length} entr${rows.data.length === 1 ? 'y' : 'ies'}`}</p>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What happened</th></tr></thead>
+            <tbody>
+              {rows.data.map(r => (
+                <tr key={r.id}>
+                  <td>{fmtDateTime(r.ts)}</td>
+                  <td>{r.actor || 'system'}</td>
+                  <td className="wrap">{sentence(r.action, r.detail)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
     );
   })();
-  if (embedded) return <section>{body}</section>;
-  return <div className="stack-lg"><h1>Activity</h1>{body}</div>;
+  if (embedded) return <section className="stack">{bar}{body}</section>;
+  return <div className="stack-lg"><h1>Activity</h1><div className="stack">{bar}{body}</div></div>;
 }

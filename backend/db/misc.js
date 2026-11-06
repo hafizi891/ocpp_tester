@@ -20,10 +20,19 @@ async function audit(actor, action, detail = {}, homeId = null) {
     [actor || '', homeId, action, detail]);
 }
 
-async function auditList({ homeIds = null, limit = 200 } = {}) {
+// Filters: prefixes (action starts with one of them), actor (exact), from/to (ISO times), q (text
+// anywhere in the action, the person or the details)
+async function auditList({ homeIds = null, limit = 200, prefixes = null, actor = null, from = null, to = null, q = null } = {}) {
   const { rows } = await pool.query(
-    `SELECT * FROM audit_log WHERE ($1::bigint[] IS NULL OR home_id = ANY($1))
-      ORDER BY ts DESC, id DESC LIMIT $2`, [homeIds, Math.max(1, Math.min(1000, limit))]);
+    `SELECT * FROM audit_log
+      WHERE ($1::bigint[] IS NULL OR home_id = ANY($1))
+        AND ($3::text[] IS NULL OR action LIKE ANY($3))
+        AND ($4::text IS NULL OR actor = $4)
+        AND ($5::timestamptz IS NULL OR ts >= $5)
+        AND ($6::timestamptz IS NULL OR ts < $6)
+        AND ($7::text IS NULL OR (action || ' ' || actor || ' ' || detail::text) ILIKE '%' || $7 || '%')
+      ORDER BY ts DESC, id DESC LIMIT $2`,
+    [homeIds, Math.max(1, Math.min(1000, limit)), prefixes ? prefixes.map(p => `${p}%`) : null, actor, from, to, q]);
   return rows.map(r => ({ id: r.id, ts: r.ts, actor: r.actor, homeId: r.home_id, action: r.action, detail: r.detail }));
 }
 

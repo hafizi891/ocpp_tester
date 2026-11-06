@@ -462,4 +462,23 @@ test('the live meter keeps the last reading, per phase', async () => {
   assert.equal(r.data.ok, true, r.data.msg);
   assert.deepEqual(r.data.data.reading.phases.L1, { voltage: 231.2, current: 15.9 });
   assert.equal(r.data.data.reading.total.power_kw, 3.6);
+  // The dashboard gets the same reading with the charger (live meter on the charger page)
+  const c = (await srv.api('GET', '/api/chargers/A1', undefined, admin)).data;
+  assert.deepEqual(c.meter.phases.L1, { voltage: 231.2, current: 15.9 });
+});
+
+test('activity filters: type, person, text and time, searched in the database', async () => {
+  const get = async q => {
+    const r = await srv.api('GET', `/api/audit?homeId=${homeA.id}&${q}`, undefined, admin);
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    return r.data;
+  };
+  const commands = await get('kind=commands');
+  assert.ok(commands.length > 0 && commands.every(a => /^(ocpp|cpms|driver)\./.test(a.action)), 'only commands');
+  assert.ok((await get('actor=drivera')).every(a => a.actor === 'drivera'));
+  assert.ok((await get('q=HeartbeatInterval')).some(a => a.detail.key === 'HeartbeatInterval'), 'text found in the details');
+  assert.deepEqual(await get(`from=${encodeURIComponent(new Date(Date.now() + 86_400_000).toISOString())}`), [], 'nothing in the future');
+  assert.ok((await get(`to=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`)).length > 0);
+  assert.equal((await srv.api('GET', '/api/audit?kind=nonsense', undefined, admin)).status, 400);
+  assert.equal((await srv.api('GET', '/api/audit?from=yesterday', undefined, admin)).status, 400);
 });

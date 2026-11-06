@@ -141,6 +141,26 @@ module.exports = function adminRoutes(ctx) {
 
   // ------------------------------------------------------------- audit log
 
+  // Kinds of activity for the filter (action key prefixes)
+  const AUDIT_KINDS = {
+    signin: ['login', 'password.', 'signup.'],
+    accounts: ['user.'],
+    homes: ['home.'],
+    chargers: ['charger.', 'session.'],
+    commands: ['ocpp.', 'cpms.', 'driver.'],
+    cards: ['card.', 'user.card_'],
+    profiles: ['car_profile.'],
+    sitelimit: ['load.'],
+    setup: ['setup.'],
+  };
+  // An exact time from the browser (it knows the person's time zone, so "today" starts at their midnight)
+  const time = (v, name) => {
+    if (!v) return null;
+    const t = Date.parse(String(v));
+    if (!Number.isFinite(t)) throw httpError(400, `${name}: a date and time, e.g. 2026-11-05T16:00:00.000Z`);
+    return new Date(t).toISOString();
+  };
+
   r.get('/audit', requirePermission('audit.view'), wrap(async (req, res) => {
     let scope = homeScope(req.user);
     if (req.query.homeId) {
@@ -148,7 +168,16 @@ module.exports = function adminRoutes(ctx) {
       assertHome(req.user, id);
       scope = [id];
     }
-    res.json(await auditList({ homeIds: scope, limit: Number(req.query.limit) || 200 }));
+    const kind = req.query.kind ? String(req.query.kind) : null;
+    if (kind && !AUDIT_KINDS[kind]) throw httpError(400, `kind: one of ${Object.keys(AUDIT_KINDS).join(', ')}`);
+    res.json(await auditList({
+      homeIds: scope, limit: Number(req.query.limit) || 200,
+      prefixes: kind ? AUDIT_KINDS[kind] : null,
+      actor: req.query.actor ? String(req.query.actor).slice(0, 64) : null,
+      from: time(req.query.from, 'from'),
+      to: time(req.query.to, 'to'),
+      q: req.query.q ? String(req.query.q).trim().slice(0, 80) || null : null,
+    }));
   }));
 
   return r;
