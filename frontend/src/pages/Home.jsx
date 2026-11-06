@@ -8,7 +8,6 @@ import Sessions from './home/Sessions';
 import Energy from './home/Energy';
 import Cards from './home/Cards';
 import CarProfiles from './home/CarProfiles';
-import Solar from './home/Solar';
 import Load from './home/Load';
 import JoinCode from './home/JoinCode';
 import Activity from './Activity';
@@ -31,7 +30,6 @@ export default function Home({ id, tab, user }) {
     ...(staff ? [
       { key: 'cards', label: 'Cards' },
       { key: 'profiles', label: 'Car profiles' },
-      { key: 'solar', label: 'Solar' },
       ...(can(user, 'load.view') ? [{ key: 'load', label: 'Site limit' }] : []),
       { key: 'activity', label: 'Activity' },
     ] : []),
@@ -58,7 +56,6 @@ export default function Home({ id, tab, user }) {
       {current === 'energy' && <Energy home={h} user={user} />}
       {current === 'cards' && <Cards home={h} user={user} />}
       {current === 'profiles' && <CarProfiles home={h} user={user} />}
-      {current === 'solar' && <Solar home={h} user={user} />}
       {current === 'load' && <Load home={h} user={user} />}
       {current === 'activity' && <Activity homeId={h.id} embedded />}
       <HomeForm open={editing} home={h} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); home.reload(); }} />

@@ -1,4 +1,4 @@
-# SolGrid: solar-aware charge point management for home EV chargers
+# SolGrid: charge point management and load balancing for home EV chargers
 
 One server for every home's chargers. Each charger connects straight to it over OCPP 1.6J (no Pi at the house);
 the team and the owners see and control them from the dashboard and the phone apps.
@@ -17,7 +17,7 @@ the team and the owners see and control them from the dashboard and the phone ap
 | read (support) | See every home, charger, session and log; change nothing |
 | driver | Only their linked homes; start and stop with their own card; only their own sessions |
 
-Every charger, card, session, car profile and solar setting belongs to a home.
+Every charger, card, session, car profile and site limit belongs to a home.
 
 ## Run the server (production)
 
@@ -76,7 +76,7 @@ docker compose start cpms
 ## Chargers and site limits
 
 - **New chargers:** a charger that connects with an unknown ID waits on hold (BootNotification answered Pending) and shows on the Fleet page under "New chargers waiting". Approve it into a home and it keeps the OCPP password it already uses; reject it and the ID stays refused. A charger that sent no password cannot be approved.
-- **Safety maximum:** each charger's Max kW and phases are sent as a hard limit (ChargePointMaxProfile, in amps) at every boot and whenever they change. Solar, site limits and manual maximums never go above it.
+- **Safety maximum:** each charger's Max kW and phases are sent as a hard limit (ChargePointMaxProfile, in amps) at every boot and whenever they change. Site limits and manual maximums never go above it.
 - **Site limit (load management):** per home, on the Site limit tab. The chargers share what the building leaves under the site limit, minus a cushion sized from the building's worst 5-minute jump; down at once, up 1 kW per 30 s; every limit expires, leaving a safe floor if the server stops. The building meter comes from:
   - **FusionSolar:** set `FUSIONSOLAR_*` in `.env`, then pick each home's grid meter ("Find meters");
   - **a gateway or script:** make a meter key on the tab and `POST /api/homes/<id>/load/reading` with `{"watts": 18500, "at": "<meter time>"}` (grid import, chargers included; negative while exporting). A meter key can do nothing else;
@@ -97,5 +97,5 @@ cd frontend && npm install && BACKEND_URL=http://localhost:3001 npm run dev   # 
 
 ## Known limits
 
-- **Solar from a URL:** the server can read only public URLs, not inverters on a home network.
-- **No internet at the house:** the charger follows its own offline settings and its local card list (kept in sync by the server). A solar limit sent before the outage expires after 15 minutes, so the charger is not stuck at an old solar limit.
+- **Solar:** there is no separate solar control. A grid meter reading already includes it (more sun, less grid import, more room for the cars).
+- **No internet at the house:** the charger follows its own offline settings and its local card list (kept in sync by the server). The site limit's live share expires after 90 s, so the charger falls back to the safe floor; whether that floor survives a reboot while offline depends on the charger.

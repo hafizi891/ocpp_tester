@@ -15,7 +15,6 @@ const ocppDb         = require('../db/ocpp');
 const { audit }      = require('../db/misc');
 const P              = require('../ocpp/profiles');
 const L              = require('../ocpp/limits');
-const { FIELDS: SOLAR_FIELDS } = require('../ocpp/solar');
 const { can } = require('../auth/permissions');
 
 class CommandError extends Error {}
@@ -461,27 +460,6 @@ command('cpms.car_profile_apply', 'profiles.apply', async (ctx, req) => {
   return [`${point.id} now uses car profile "${profile.name}" (${profile.maxKw} kW).${L.runningText(running)}`, { session: running }];
 });
 
-command('cpms.solar', 'chargers.view', async ctx => ['', ctx.solar.get(ctx.home.id)]);
-
-command('cpms.solar_set', 'solar.manage', async (ctx, req) => {
-  if (!req.config || typeof req.config !== 'object') throw new CommandError('config must be an object');
-  const changes = Object.fromEntries(Object.entries(req.config).filter(([k]) => SOLAR_FIELDS.includes(k)));
-  if (!Object.keys(changes).length) throw new CommandError(`nothing to change; fields: ${SOLAR_FIELDS.join(', ')}`);
-  try { await ctx.solar.update(ctx.home.id, changes); } catch (err) { throw new CommandError(err.message); }
-  return ['Solar settings saved', null];
-});
-
-command('cpms.solar_manual', 'solar.manage', async (ctx, req) => {
-  const kw = numArg(req, 'kw');
-  try { await ctx.solar.setManual(ctx.home.id, kw); } catch (err) { throw new CommandError(err.message); }
-  return [`Solar output set to ${kw} kW`, null];
-});
-
-command('cpms.solar_clear', 'solar.manage', async ctx => {
-  await ctx.solar.clear(ctx.home.id);
-  return ['Solar limit cleared and solar control turned off', null];
-});
-
 // The server keeps an audit log instead of a process log file
 command('cpms.server_log', 'chargers.view', async (ctx, req) => {
   const lines = Math.max(10, Math.min(150, intArg(req, 'lines', 60)));
@@ -562,7 +540,7 @@ command('driver.cancel_reservation', 'charge.own', async (ctx, req) => {
 
 // ------------------------------------------------------------- dispatch
 
-// ctx: { user, home, hub, solar, cardSync, publicUrl, ocppUrl }
+// ctx: { user, home, hub, cardSync, publicUrl, ocppUrl }
 // Returns { status, body } with the reply shape { cmd, ok, msg, data }.
 async function run(ctx, req) {
   const name = typeof req.cmd === 'string' ? req.cmd : '';

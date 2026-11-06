@@ -19,7 +19,7 @@ const ROLE_LABELS = {
 const ALL_HOMES = new Set(['superadmin', 'staff', 'viewer']);
 
 const VIEW = [
-  'homes.view', 'chargers.view', 'sessions.view', 'cards.view', 'profiles.view', 'solar.view', 'load.view',
+  'homes.view', 'chargers.view', 'sessions.view', 'cards.view', 'profiles.view', 'load.view',
   'ocpp.log', 'audit.view',
 ];
 
@@ -28,7 +28,7 @@ const PERMISSIONS = {
   staff: [
     ...VIEW,
     'homes.manage', 'homes.join_code', 'chargers.manage', 'chargers.control',
-    'cards.manage', 'profiles.manage', 'profiles.apply', 'solar.manage', 'load.manage', 'load.reading',
+    'cards.manage', 'profiles.manage', 'profiles.apply', 'load.manage', 'load.reading',
     'users.manage_homeowners', 'users.manage_technicians',
     'charge.own',
   ],

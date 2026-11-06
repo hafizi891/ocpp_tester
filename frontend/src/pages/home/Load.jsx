@@ -139,12 +139,12 @@ export default function Load({ home, user }) {
 
   return (
     <section className="stack-lg">
-      <div className={`solar-now${config.enabled ? ' limit-on' : ''}`}>
-        <p className="solar-label">{config.enabled ? `Site limit ${fmtKw(config.siteLimitKw)} kW · ${MODE[status.mode] || status.mode}` : 'Site limit is off'}</p>
+      <div className={`limit-now${config.enabled ? ' limit-on' : ''}`}>
+        <p className="limit-label">{config.enabled ? `Site limit ${fmtKw(config.siteLimitKw)} kW · ${MODE[status.mode] || status.mode}` : 'Site limit is off'}</p>
         {config.enabled && status.lastRun && (
           <>
             <p>
-              <span className="readout-value solar-value">{fmtKw(status.spareKw)}<span className="readout-unit">kW</span></span>
+              <span className="readout-value limit-value">{fmtKw(status.spareKw)}<span className="readout-unit">kW</span></span>
               <span className="quiet"> for the cars now (charging {fmtKw(status.carsKw)} kW), checked {fmtAgo(status.lastRun)}</span>
             </p>
             <dl className="facts">
@@ -189,7 +189,7 @@ export default function Load({ home, user }) {
         <form className="stack" onSubmit={save}>
           <label className="check">
             <input type="checkbox" checked={v.enabled} onChange={set('enabled')} />
-            <span>Keep this site under its limit<span className="hint"> The chargers with a car share what the building leaves, minus a safety cushion. They obey the lower of this and any solar or session limit.</span></span>
+            <span>Keep this site under its limit<span className="hint"> The chargers with a car share what the building leaves, minus a safety cushion. They obey the lower of this and any session limit.</span></span>
           </label>
           <div className="row-2">
             <Field label="Site limit (kW)" hint="Most the whole site may draw, e.g. the main supply">

@@ -3,9 +3,8 @@
 // SetChargingProfile payloads. Profile slots (same as the installer app and older dashboard):
 //   TxDefaultProfile      id 10, stack 0, A  session limit / car profile, for new sessions
 //   TxProfile             id 11, stack 0, A  the same, for the session running now
-//   TxDefaultProfile      id 20, stack 1, A  solar limit (higher stack level wins while it is set)
-//   TxProfile             id 21, stack 1, A  the same, for the session running now
-//   ChargePointMaxProfile id 1,  stack 0, A  hard maximum for the charger
+//   ChargePointMaxProfile id 1,  stack 0, A  hard maximum for the charger (the safety maximum)
+//   ChargePointMaxProfile id 30/31, stack 1/2  site limit floor and live share (ocpp/loadManager.js)
 //
 // The session limit is sent in amps per phase: tested on a real charger (2026-10-22), a W limit
 // was accepted and stored but not enforced, while an A limit on the running session took effect
@@ -13,8 +12,6 @@
 
 const SESSION_PROFILE_ID    = 10;
 const SESSION_TX_PROFILE_ID = 11;
-const SOLAR_PROFILE_ID      = 20;
-const SOLAR_TX_PROFILE_ID   = 21;
 const MAX_PROFILE_ID        = 1;
 
 // Per phase, for kW <-> A. IEC 61851: a charger cannot offer less than 6 A, and below that it
@@ -86,9 +83,9 @@ function carProfilePayload(profile, timeZone = 'UTC') {
 }
 
 // The same limit for the session running now: a TxDefaultProfile only reaches sessions that start
-// after it, so each one also goes out as a TxProfile for that transaction (session 10 -> 11,
-// solar 20 -> 21), same schedule and stack level, so solar still wins over the session limit.
-const TX_SLOT = { [SESSION_PROFILE_ID]: SESSION_TX_PROFILE_ID, [SOLAR_PROFILE_ID]: SOLAR_TX_PROFILE_ID };
+// after it, so each one also goes out as a TxProfile for that transaction (10 -> 11), same
+// schedule and stack level.
+const TX_SLOT = { [SESSION_PROFILE_ID]: SESSION_TX_PROFILE_ID };
 
 function forSession(payload, transactionId, connectorId = 1) {
   const cp = payload.csChargingProfiles;
@@ -111,24 +108,6 @@ function sessionLimitPayload(kw, phases, transactionId, connectorId = 1) {
   return forSession(limitPayload(kw, phases), transactionId, connectorId);
 }
 
-// Solar surplus for one charger, in amps per phase. Under the 6 A a charger can run at, the limit
-// is 0 (charging pauses until there is enough sun) rather than a value the charger would ignore.
-// It ends SOLAR_TTL_S after it was sent, and solar.js sends it again well before that: if SolGrid
-// goes quiet, a charger paused for lack of sun goes back to its own limit instead of staying
-// paused until the server returns.
-const SOLAR_TTL_S = 15 * 60;
-
-function solarPayload(kw, phases = 3, now = new Date()) {
-  const amps = ampsFor(Math.max(0, kw), phases);
-  return txProfile(SOLAR_PROFILE_ID, 1, {
-    chargingProfileKind: 'Absolute',
-    chargingSchedule: {
-      startSchedule: now.toISOString(), duration: SOLAR_TTL_S, chargingRateUnit: 'A',
-      chargingSchedulePeriod: [{ startPeriod: 0, limit: amps >= MIN_AMPS ? amps : 0, numberPhases: phases }],
-    },
-  });
-}
-
 function maxCurrentPayload(amps, phases = 3) {
   return {
     connectorId: 0,
@@ -141,7 +120,7 @@ function maxCurrentPayload(amps, phases = 3) {
 }
 
 module.exports = {
-  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, SOLAR_PROFILE_ID, SOLAR_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS, SOLAR_TTL_S,
-  carProfilePayload, carProfileProblem, limitPayload, sessionLimitPayload, forSession, solarPayload, maxCurrentPayload,
+  SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS,
+  carProfilePayload, carProfileProblem, limitPayload, sessionLimitPayload, forSession, maxCurrentPayload,
   localMidnightIso, ampsFor, minKw, phasesFromMeter,
 };

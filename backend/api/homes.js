@@ -1,6 +1,6 @@
 'use strict';
 
-// Homes and everything that belongs to one: chargers, sessions, cards, car profiles, solar.
+// Homes and everything that belongs to one: chargers, sessions, cards, car profiles, site limit.
 // Every handler checks the home against the caller first (auth/access.js).
 
 const express    = require('express');
@@ -24,7 +24,7 @@ const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx
 
 module.exports = function homeRoutes(ctx) {
   const r = express.Router();
-  const { hub, solar } = ctx;
+  const { hub } = ctx;
 
   // ------------------------------------------------------------- helpers
 
@@ -437,29 +437,6 @@ module.exports = function homeRoutes(ctx) {
     const result = await applyLimit(hub, c.id, P.carProfilePayload(p, home.timezone), { requestedBy: req.user.username });
     await audit(req.user.username, 'car_profile.applied', { name: p.name, charger: c.id }, home.id);
     res.json({ reply: { status: result.status }, running: result.running });
-  }));
-
-  // ------------------------------------------------------------- solar
-
-  r.get('/homes/:homeId/solar', requirePermission('solar.view'), wrap(async (req, res) => {
-    res.json(solar.get((await loadHome(req)).id));
-  }));
-
-  r.post('/homes/:homeId/solar', requirePermission('solar.manage'), wrap(async (req, res) => {
-    const home = await loadHome(req);
-    const result = await solar.update(home.id, req.body || {});
-    await audit(req.user.username, 'solar.updated', req.body || {}, home.id);
-    res.json(result);
-  }));
-
-  r.post('/homes/:homeId/solar/manual', requirePermission('solar.manage'), wrap(async (req, res) => {
-    res.json(await solar.setManual((await loadHome(req)).id, req.body?.kw));
-  }));
-
-  r.post('/homes/:homeId/solar/clear', requirePermission('solar.manage'), wrap(async (req, res) => {
-    const home = await loadHome(req);
-    await audit(req.user.username, 'solar.cleared', {}, home.id);
-    res.json(await solar.clear(home.id));
   }));
 
   // ------------------------------------------------------------- site load management

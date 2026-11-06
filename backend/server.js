@@ -26,7 +26,6 @@ const sessions = require('./auth/sessions');
 const { hashPassword, newPassword, clientIp } = require('./auth/crypto');
 const { requireUser } = require('./auth/access');
 const { OcppHub, chargerIdFromPath } = require('./ocpp/hub');
-const { SolarManager } = require('./ocpp/solar');
 const { LoadManager }  = require('./ocpp/loadManager');
 const { PendingChargers } = require('./ocpp/pending');
 const { FusionSolar } = require('./ocpp/fusionSolar');
@@ -73,8 +72,6 @@ async function main() {
 
   const hub = new OcppHub({ log });
   await hub.init();
-  const solar = new SolarManager(hub, log);
-  await solar.init();
   const load = new LoadManager(hub, log);
   await load.init();
   const cardSync = new CardSync({ hub, log, delayMs: config.cardSyncDelayS * 1000 }).start();
@@ -82,7 +79,7 @@ async function main() {
   const fusion = new FusionSolar({ load, log }).start();
 
   const ctx = {
-    hub, solar, load, fusion, cardSync, pending, log, ocppUrl,
+    hub, load, fusion, cardSync, pending, log, ocppUrl,
     publicUrl: config.publicUrl,
     defaultMaxKw: config.defaultChargerMaxKw,
   };
@@ -196,7 +193,6 @@ async function main() {
     force.unref();
     timers.forEach(clearInterval);
     server.close();
-    solar.close();
     load.close();
     pending.close();
     fusion.close();

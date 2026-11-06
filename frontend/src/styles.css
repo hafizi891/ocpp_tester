@@ -2,7 +2,7 @@
    Navy is the main action on a screen and the sidebar. TIME red marks the brand (logo, current page)
    and is never a button colour, because a darker red means a fault. The one exception is the confirm
    button of an action that deletes or cannot be undone (.btn-danger): there the fault red is the warning.
-   Teal means energy flowing into a car (charging); amber means solar and "car plugged in";
+   Teal means energy flowing into a car (charging); amber means "car plugged in";
    green means online. Space Grotesk for the wordmark, headings and meter readouts; Roboto elsewhere. */
 
 :root {
@@ -321,14 +321,11 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .bars-days ul { display: grid; gap: 2px 24px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); padding-bottom: 8px; }
 .bars-days li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-variant-numeric: tabular-nums; }
 
-.solar-now { padding: 18px; border-radius: var(--r-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-.solar-on { border-color: var(--sun-dim); background: linear-gradient(180deg, rgba(242, 161, 0, 0.08), transparent 70%); }
-.solar-label { font-weight: 500; }
-.solar-on .solar-label { color: var(--sun-text); }
-.solar-value { color: var(--sun-text); }
-/* Site limit panel (Load.jsx): same shape as the solar panel, in navy, because it is a limit, not sunshine */
-.limit-on { border-color: var(--border); background: var(--surface); }
-.limit-on .solar-label, .limit-on .solar-value { color: var(--navy); }
+/* Site limit panel (Load.jsx): navy while on, because it is a limit the chargers obey */
+.limit-now { padding: 18px; border-radius: var(--r-md); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.limit-label { font-weight: 500; }
+.limit-on { background: var(--surface); }
+.limit-on .limit-label, .limit-on .limit-value { color: var(--navy); }
 
 /* ---------------------------------------------------------------- OCPP log */
 .log { display: flex; flex-direction: column; border: 1px solid var(--border-soft); border-radius: var(--r-md); max-height: 520px; overflow-y: auto; }

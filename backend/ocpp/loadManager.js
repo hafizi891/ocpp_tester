@@ -11,7 +11,7 @@
 //
 // Every LOAD_CONTROL_S the spare power is shared by the chargers with a car charging (oldest
 // session first; cars that would get less than 6 A are paused), and each charger gets it as a
-// charger-wide maximum (ChargePointMaxProfile), so a charger still obeys a lower solar or session
+// charger-wide maximum (ChargePointMaxProfile), so a charger still obeys a lower session
 // limit. Down at once, up at most UP_STEP_KW per round. Each maximum expires after three rounds;
 // under it a permanent floor (fallbackKw shared by the home's chargers) stays on every charger, so
 // a stopped server leaves the chargers at the safe floor, not at the last limit.

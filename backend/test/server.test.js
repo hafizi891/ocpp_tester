@@ -446,48 +446,6 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
   assert.notEqual(r.data.ok, true);
 });
 
-test('solar reaches the session charging now, in amps, and pauses under 6 A per phase', async () => {
-  const start = await cmd(driverA, homeA, { cmd: 'driver.start', charge_point: 'A1' });
-  assert.equal(start.data.ok, true, start.data.msg);
-  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'charging_you');
-  // The simulator learns its transaction ID from the server's answer, a moment after the server knows it
-  await until(() => simA1.transactionId);
-  const tx = simA1.transactionId;
-  const profiles = () => simA1.received.filter(x => x.action === 'SetChargingProfile').map(x => x.payload.csChargingProfiles);
-
-  simA1.received.length = 0;
-  assert.equal((await srv.api('POST', `/api/homes/${homeA.id}/solar`, { enabled: true, mode: 'manual', houseKw: 0 }, admin)).status, 200);
-  await srv.api('POST', `/api/homes/${homeA.id}/solar/manual`, { kw: 20 }, admin);
-  // Switching solar on sends 0 first (manual starts at 0 kW): wait for, and look at, the answer to the 20 kW
-  await until(() => profiles().some(c => c.chargingProfileId === 21 && c.chargingSchedule.chargingSchedulePeriod[0].limit > 0));
-  const later = profiles().findLast(c => c.chargingProfileId === 20), now = profiles().findLast(c => c.chargingProfileId === 21);
-  assert.equal(later.chargingProfilePurpose, 'TxDefaultProfile');
-  assert.equal(later.chargingSchedule.chargingRateUnit, 'A');
-  assert.ok(later.chargingSchedule.chargingSchedulePeriod[0].limit >= 6);
-  assert.equal(now.chargingProfilePurpose, 'TxProfile');
-  assert.equal(now.transactionId, tx);
-  assert.equal(now.stackLevel, 1, 'solar still wins over the session limit');
-  assert.deepEqual(now.chargingSchedule, later.chargingSchedule);
-  // It expires, so a charger paused for lack of sun does not stay paused if SolGrid goes quiet
-  assert.equal(now.chargingProfileKind, 'Absolute');
-  assert.equal(now.chargingSchedule.duration, 15 * 60);
-  assert.ok(Math.abs(Date.parse(now.chargingSchedule.startSchedule) - Date.now()) < 60_000);
-
-  // Too little sun for 6 A per phase: pause, not a limit the charger would ignore
-  simA1.received.length = 0;
-  await srv.api('POST', `/api/homes/${homeA.id}/solar/manual`, { kw: 1 }, admin);
-  await until(() => profiles().some(c => c.chargingProfileId === 21));
-  assert.deepEqual(profiles().map(c => c.chargingSchedule.chargingSchedulePeriod[0].limit), [0, 0]);
-
-  // Turning solar off clears both
-  simA1.received.length = 0;
-  await srv.api('POST', `/api/homes/${homeA.id}/solar/clear`, undefined, admin);
-  await until(() => simA1.received.filter(x => x.action === 'ClearChargingProfile').length === 2);
-  assert.deepEqual(simA1.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id).sort(), [20, 21]);
-  await cmd(driverA, homeA, { cmd: 'driver.stop', charge_point: 'A1' });
-  await until(async () => (await cmd(driverA, homeA, { cmd: 'driver.status' })).data.data.charge_points.find(c => c.id === 'A1').state === 'available');
-});
-
 test('the live meter keeps the last reading, per phase', async () => {
   await simA1.call('MeterValues', {
     connectorId: 1,

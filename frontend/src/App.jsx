@@ -36,7 +36,7 @@ function SignIn({ onSignedIn }) {
         <form className="signin-card" onSubmit={submit} aria-labelledby="signin-title">
           <div className="stack-sm">
             <h1 id="signin-title" className="signin-title">Sign in to your account</h1>
-            <p className="quiet">Charge point management for homes with solar.</p>
+            <p className="quiet">Charge point management for homes.</p>
           </div>
           <Field label="Username">
             {id => <input id={id} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required autoFocus />}

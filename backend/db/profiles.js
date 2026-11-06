@@ -1,7 +1,7 @@
 'use strict';
 
 // Car profiles (per home), limits saved for re-sending after a reboot (per charger),
-// and solar settings (per home).
+// and site limit settings (per home).
 
 const { pool } = require('./pool');
 
@@ -66,17 +66,6 @@ async function forget(chargerId, purpose = null) {
     [chargerId, purpose]);
 }
 
-async function solarConfigs() {
-  const { rows } = await pool.query('SELECT home_id, config FROM solar_config');
-  return rows;
-}
-
-async function saveSolar(homeId, config) {
-  await pool.query(
-    `INSERT INTO solar_config (home_id, config) VALUES ($1, $2)
-     ON CONFLICT (home_id) DO UPDATE SET config = EXCLUDED.config`, [homeId, config]);
-}
-
 async function loadConfigs() {
   const { rows } = await pool.query('SELECT home_id, config FROM load_config');
   return rows;
@@ -91,6 +80,5 @@ async function saveLoad(homeId, config) {
 module.exports = {
   listCar, getCar, insertCar, updateCar, deleteCar,
   saved, save, forget,
-  solarConfigs, saveSolar,
   loadConfigs, saveLoad,
 };
