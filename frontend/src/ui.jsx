@@ -48,6 +48,38 @@ export function StateMark({ state }) {
   return <span className={`state state-${state.key}`}><span className="state-dot" aria-hidden="true" />{state.label}</span>;
 }
 
+// Charger, cable and car, drawn for the charger's state (chargerState().key). Energy moves along the
+// cable and the battery fills only while it is really charging: the motion is the signal, so nothing
+// else on the page moves. Decorative: the state is always also written next to it (StateMark).
+export function ChargeFlow({ state }) {
+  const k = state.key;
+  const car = k === 'charging' || k === 'ready';
+  return (
+    <svg className={`flow flow-${k}`} viewBox="0 0 200 60" aria-hidden="true" focusable="false">
+      {/* charger */}
+      <rect className="flow-charger" x="8" y="8" width="22" height="44" rx="4" />
+      <rect className="flow-screen" x="12" y="13" width="14" height="9" rx="1.5" />
+      {k === 'charging' && <path className="flow-bolt" d="M20 14.5 L16.5 18.6 H19 L18 21 L21.5 16.9 H19 Z" />}
+      {/* cable, only when a car is plugged in */}
+      {car && <path className="flow-cable" d="M30 40 C 60 62, 96 62, 124 41" />}
+      {k === 'charging' && <path className="flow-dash" d="M30 40 C 60 62, 96 62, 124 41" />}
+      {/* car: solid when plugged in, a faint outline where a car would be otherwise */}
+      <g className={car ? 'flow-car' : 'flow-car flow-car-ghost'}>
+        <path d="M122 46 V39 Q123 33 131 32 L143 25 Q147 22 155 22 H171 Q177 22 181 27 L189 33 Q196 34 196 41 V46 Z" />
+        <path className="flow-window" d="M146 30 L155 25.5 H169 L175 31 H146 Z" />
+        <circle cx="136" cy="47" r="6" /><circle cx="182" cy="47" r="6" />
+      </g>
+      {car && (
+        <g className="flow-battery">
+          <rect x="149" y="3" width="24" height="11" rx="2" className="flow-battery-shell" />
+          <rect x="173" y="6" width="2.5" height="5" rx="1" className="flow-battery-shell" />
+          <rect x="151" y="5" width="20" height="7" rx="1" className="flow-battery-fill" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 // ------------------------------------------------------------- brand
 
 // The sun rising over the grid; same drawing as public/icon.svg

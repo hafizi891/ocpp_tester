@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, siteCommand } from '../../api';
 import { useLiveEvent, useResource, useTick } from '../../hooks';
-import { chargerState, Dialog, Empty, ErrorBox, Field, fmtDuration, fmtKw, fmtKwh, Loading, OneTimeSecret, StateMark, useAction } from '../../ui';
+import { ChargeFlow, chargerState, Dialog, Empty, ErrorBox, Field, fmtDuration, fmtKw, fmtKwh, Loading, OneTimeSecret, StateMark, useAction } from '../../ui';
 import { can } from '../../perm';
 
 function ChargerCard({ c, session, home, user, onChanged }) {
@@ -21,6 +21,7 @@ function ChargerCard({ c, session, home, user, onChanged }) {
         <h3>{driver ? c.name : <a href={`#/chargers/${encodeURIComponent(c.id)}`}>{c.name}</a>}</h3>
         <StateMark state={st} />
       </header>
+      <ChargeFlow state={st} />
       {st.key === 'charging' ? (
         <div className="readout">
           <span className="readout-value">{fmtKw(c.kw)}<span className="readout-unit">kW</span></span>

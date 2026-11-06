@@ -95,6 +95,10 @@ function Shell({ session, onSignOut, liveState, children }) {
 function Router({ user }) {
   const { parts } = useRoute();
   const [section, id, tab] = parts;
+  return <div key={`${section || 'fleet'}/${id || ''}`} className="view-in"><Page section={section} id={id} tab={tab} user={user} /></div>;
+}
+
+function Page({ section, id, tab, user }) {
   if (section === 'homes' && id) return <Home id={Number(id)} tab={tab || 'chargers'} user={user} />;
   if (section === 'chargers' && id) return <Charger id={decodeURIComponent(id)} user={user} />;
   if (section === 'users' && managesUsers(user)) return <Users user={user} />;

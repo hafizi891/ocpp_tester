@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { api, siteCommand } from '../api';
 import { LiveContext, useLiveEvent, useResource, useTick } from '../hooks';
 import {
-  chargerState, Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, fmtDuration, fmtKw, fmtKwh,
+  ChargeFlow, chargerState, Confirm, Dialog, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, fmtDuration, fmtKw, fmtKwh,
   Loading, OneTimeSecret, StateMark, useAction,
 } from '../ui';
 import { can } from '../perm';
@@ -230,7 +230,8 @@ export default function Charger({ id, user }) {
         <StateMark state={st} />
       </div>
 
-      <div className={`charger-now charger-${st.key}`}>
+      <div className={`charger-now charger-now-row charger-${st.key}`}>
+        <ChargeFlow state={st} />
         {st.key === 'charging' ? (
           <div className="readout">
             <span className="readout-value">{fmtKw(c.kw)}<span className="readout-unit">kW</span></span>

@@ -118,7 +118,8 @@ td.row-actions > * + * { margin-left: 6px; }
 .sidebar .side-signout:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.5); }
 .sidebar :focus-visible { outline-color: #fff; }
 
-.page { width: 100%; min-width: 0; max-width: 1240px; margin: 0; padding: 32px 40px 64px; }
+/* The full width next to the sidebar: long tables and the fleet use it; hint text keeps its own line length */
+.page { width: 100%; min-width: 0; margin: 0; padding: 32px 40px 64px; }
 /* Flex children may shrink below their content, so wide tables scroll inside .table-wrap instead of widening the page */
 .stack > *, .stack-lg > * { min-width: 0; }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -386,3 +387,38 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
   .actions { justify-content: stretch; }
   .actions .btn { flex: 1; }
 }
+
+/* ---------------------------------------------------------------- charger, cable and car (ui.jsx ChargeFlow) */
+.flow { width: 100%; max-width: 220px; height: auto; display: block; color: var(--text-3); }
+.flow-charger { fill: var(--surface); stroke: currentColor; stroke-width: 2; }
+.flow-screen { fill: var(--raised); stroke: currentColor; stroke-width: 1; }
+.flow-bolt { fill: var(--grid); }
+.flow-cable { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
+.flow-dash { fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 2 9; }
+.flow-car path:first-child { fill: var(--raised); stroke: var(--text-2); stroke-width: 1.5; stroke-linejoin: round; }
+.flow-car .flow-window { fill: var(--surface); stroke: var(--text-2); stroke-width: 1; }
+.flow-car circle { fill: var(--text-2); stroke: var(--surface); stroke-width: 2; }
+.flow-car-ghost path:first-child, .flow-car-ghost .flow-window { fill: none; stroke: var(--border); stroke-dasharray: 3 3; }
+.flow-car-ghost circle { fill: none; stroke: var(--border); stroke-dasharray: 3 3; }
+.flow-battery-shell { fill: var(--surface); stroke: currentColor; stroke-width: 1.4; }
+.flow-battery-fill { fill: currentColor; transform-box: fill-box; transform-origin: left center; }
+.flow-charging { color: var(--grid); }
+.flow-ready { color: var(--sun); }
+.flow-fault .flow-charger { stroke: var(--red); }
+.flow-offline { opacity: 0.6; }
+
+/* Motion, only for charging: energy moving along the cable toward the car, and the battery filling.
+   The page and tab change below is the only other motion: a short settle so the new view reads as new. */
+.flow-charging .flow-dash { animation: flow-energy 0.8s linear infinite; }
+.flow-charging .flow-battery-fill { animation: flow-fill 2.4s ease-in-out infinite; }
+@keyframes flow-energy { to { stroke-dashoffset: -11; } }
+@keyframes flow-fill { 0% { transform: scaleX(0.2); } 80%, 100% { transform: scaleX(1); } }
+.view-in { animation: view-in 180ms ease-out; }
+@keyframes view-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .flow-charging .flow-dash, .flow-charging .flow-battery-fill, .view-in { animation: none; }
+  .flow-charging .flow-battery-fill { transform: scaleX(0.7); }
+}
+.charger-card .flow { margin: -4px 0 0; }
+.charger-now.charger-now-row { flex-direction: row; align-items: center; justify-content: flex-start; gap: 20px 32px; flex-wrap: wrap; }
+.charger-now-row .flow { flex: 0 0 200px; }

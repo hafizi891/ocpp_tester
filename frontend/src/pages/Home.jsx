@@ -51,13 +51,15 @@ export default function Home({ id, tab, user }) {
         {admin && <button className="btn" onClick={() => setEditing(true)}>Edit home</button>}
       </div>
       <Tabs tabs={tabs} current={current} base={`#/homes/${h.id}`} />
-      {current === 'chargers' && <Chargers home={h} user={user} />}
-      {current === 'sessions' && <Sessions home={h} user={user} />}
-      {current === 'energy' && <Energy home={h} user={user} />}
-      {current === 'cards' && <Cards home={h} user={user} />}
-      {current === 'profiles' && <CarProfiles home={h} user={user} />}
-      {current === 'load' && <Load home={h} user={user} />}
-      {current === 'activity' && <Activity homeId={h.id} embedded />}
+      <div key={current} className="view-in">
+        {current === 'chargers' && <Chargers home={h} user={user} />}
+        {current === 'sessions' && <Sessions home={h} user={user} />}
+        {current === 'energy' && <Energy home={h} user={user} />}
+        {current === 'cards' && <Cards home={h} user={user} />}
+        {current === 'profiles' && <CarProfiles home={h} user={user} />}
+        {current === 'load' && <Load home={h} user={user} />}
+        {current === 'activity' && <Activity homeId={h.id} embedded />}
+      </div>
       <HomeForm open={editing} home={h} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); home.reload(); }} />
     </div>
   );
