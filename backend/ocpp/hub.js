@@ -10,7 +10,7 @@
 //   carries homeId so the live layer can send it only to that home's viewers.
 
 const EventEmitter = require('events');
-const { meterReading } = require('./meter');
+const { meterReading, powerKw } = require('./meter');
 const { maxCurrentPayload, ampsFor } = require('./profiles');
 const crypto       = require('crypto');
 const config       = require('../config');
@@ -81,6 +81,7 @@ class OcppHub extends EventEmitter {
       connectionState: c.connectionState, lastSeen: c.lastSeen, lastBoot: c.lastBoot, lastMessage: c.lastMessage,
       firmwareStatus: c.firmwareStatus, diagnosticsStatus: c.diagnosticsStatus,
       meter: c.meter || null,   // latest MeterValues per phase (ocpp/meter.js), for the live meter
+      powerAt: c.powerAt ? new Date(c.powerAt).toISOString() : null,
       endpoint: `/ocpp/${c.id}`, pendingCommands: c.outbox.length + (c.inflight ? 1 : 0),
     };
   }
@@ -232,6 +233,7 @@ class OcppHub extends EventEmitter {
           lastBoot: now,
         });
         await chargersDb.saveBoot(charger.id, charger);
+        await require('./planService').beginBoot(charger.id);
         return { status: 'Accepted', currentTime: now, interval: config.heartbeatInterval };
 
       case 'Heartbeat':
@@ -330,6 +332,8 @@ class OcppHub extends EventEmitter {
       idTag: p.idTag || '', startedAt, meterStart: Number(p.meterStart) || 0,
     });
     this._setActive(session);
+    // Load control: 0 kW until the first MeterValues; expires like any sample, so a silent charger shows as stale
+    this.emit('power', { homeId: charger.homeId, id: charger.id, at: Date.parse(startedAt), kw: 0 });
     if (p.reservationId != null) reservationsDb.setStatus(Number(p.reservationId), 'used').catch(() => {});
     charger.status = 'active';
     charger.kw = 0;
@@ -363,6 +367,10 @@ class OcppHub extends EventEmitter {
     const amount = +(energyKwh * (home?.tariffPerKwh || 0)).toFixed(2);
     const done = await sessionsDb.stop(session.id, { energyKwh, amount, meterStop: stopWh, stopReason: reason, stoppedAt });
     this.active.get(session.chargerId)?.delete(session.connectorId);
+    // Load control: an idle charger draws 0 kW however long it sends no MeterValues
+    if (!this.active.get(session.chargerId)?.size) {
+      this.emit('power', { homeId: session.homeId, id: session.chargerId, at: Date.parse(stoppedAt), kw: 0, idle: true });
+    }
     if (done) this.emit('session', done);
     return done;
   }
@@ -389,7 +397,10 @@ class OcppHub extends EventEmitter {
     const values = Array.isArray(p.meterValue) ? p.meterValue : [];
     const samples = values.length ? values[values.length - 1].sampledValue || [] : [];
     // In memory only: the technician's live meter shows the last reading since the server started
-    charger.meter = meterReading(samples, (values.length && values[values.length - 1].timestamp) || new Date().toISOString());
+    const latestAt = Date.parse(values[values.length - 1]?.timestamp);
+    if (Number.isFinite(latestAt) && latestAt >= Date.parse(charger.meter?.at || '1970-01-01') && latestAt <= Date.now() + 5000) {
+      charger.meter = meterReading(samples, values[values.length - 1].timestamp);
+    }
     const session = (p.transactionId != null && this._findActiveByTx(charger.id, Number(p.transactionId)))
       || this.active.get(charger.id)?.get(connectorId);
 
@@ -407,20 +418,19 @@ class OcppHub extends EventEmitter {
       }
     }
 
-    const power   = samples.find(s => s.measurand === 'Power.Active.Import' && !s.phase);
-    const current = samples.filter(s => s.measurand === 'Current.Import');
-    const voltage = samples.find(s => s.measurand === 'Voltage');
-    let kw = null;
-    if (power) {
-      kw = Number(power.value) / (String(power.unit).toLowerCase() === 'kw' ? 1 : 1000);
-    } else if (current.length && voltage) {
-      // Sum the phase currents when the charger reports them separately
-      const amps = current.reduce((t, s) => t + (Number(s.value) || 0), 0);
-      kw = (amps * Number(voltage.value)) / 1000;
-    }
-    if (kw !== null && Number.isFinite(kw)) {
-      charger.kw = Math.min(charger.maxKw, Math.max(0, Math.round(kw * 10) / 10));
-      await chargersDb.saveLive(charger.id, { kw: charger.kw });
+    for (const value of values) {
+      const kw = powerKw(value.sampledValue || []);
+      const at = Date.parse(value.timestamp);
+      if (kw === null || !Number.isFinite(kw) || kw < 0 || kw > 10000) continue;
+      if (Number.isFinite(at) && at <= Date.now() + 5000) {
+        this.emit('power', { homeId: charger.homeId, id: charger.id, at, kw });
+      }
+      if (Number.isFinite(at) && at <= Date.now() + 5000 && at >= (charger.powerAt || 0)) {
+        charger.powerAt = at;
+        charger.meter = meterReading(value.sampledValue || [], value.timestamp);
+        charger.kw = Math.round(kw * 1000) / 1000;
+        await chargersDb.saveLive(charger.id, { kw: charger.kw });
+      }
     }
   }
 
@@ -526,6 +536,7 @@ class OcppHub extends EventEmitter {
     command.status = status;
     command.responseAt = new Date().toISOString();
     command.response = response;
+    require('./planService').observeRestore(charger.id,command,status,response).catch(err=>this.log(`plan restore: ${err.message}`));
     ocppDb.markResult(command.id, status, command.responseAt, response).catch(err => this.log(`markResult: ${err.message}`));
     if (status === 'accepted') this._sideEffects(charger, command).catch(err => this.log(`side effect ${command.action}: ${err.message}`));
     if (status === 'failed' && command.sentAt === null) {

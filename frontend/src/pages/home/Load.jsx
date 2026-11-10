@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
-import { ErrorBox, Field, fmtAgo, fmtKw, Loading, useAction, useToast } from '../../ui';
+import { ErrorBox, Field, fmtAgo, fmtDateTime, fmtKw, Loading, useAction, useToast } from '../../ui';
 import { can } from '../../perm';
 
 // Site limit (dynamic load balancing): keeps the home under its supply limit using the chargers'
@@ -9,9 +9,11 @@ import { can } from '../../perm';
 // what is happening now, the limits, then where the meter reading comes from.
 
 const MODE = {
-  active: 'Keeping the home under its limit',
+  active: 'Sharing the available power using the latest meter data',
   'no reading': 'No meter reading yet, so the chargers share the safe fallback',
   stale: 'The last meter reading is too old, so the chargers share the safe fallback',
+  'missing history': 'Charger history does not cover the meter timestamp; using the fallback',
+  'stale chargers': 'Charger power readings are missing or old; using the fallback',
 };
 
 // What the controller is doing now: the one number that matters (power left for the cars), then why
@@ -20,7 +22,8 @@ function Status({ config, status, admin }) {
     return (
       <section className="panel" aria-label="Site limit status">
         <p className="limit-label">Site limit is off</p>
-        <p className="quiet">The chargers can use their full power. {admin ? 'Set the limits below and tick "Keep this home under its limit" to turn it on.' : 'Staff can turn it on.'}</p>
+        <p className="quiet">{status.cleanupPending?.length ? `Waiting to remove old limits from: ${status.cleanupPending.join(', ')}.` : 'Site sharing is off; other charger limits still apply.'} {admin ? 'Set the limits below and tick "Keep this home under its limit" to turn it on.' : 'Staff can turn it on.'}</p>
+        <Alerts alerts={status.alerts} />
       </section>
     );
   }
@@ -42,20 +45,22 @@ function Status({ config, status, admin }) {
             <div><dt>Safety cushion</dt><dd>{status.cushionKw == null ? '-' : `${fmtKw(status.cushionKw)} kW`}</dd></div>
             <div><dt>Last meter reading</dt><dd>{status.reading ? `${fmtKw(status.reading.kw)} kW, ${fmtAgo(status.reading.at)}` : 'none yet'}</dd></div>
             <div><dt>Safe floor per charger</dt><dd>{fmtKw(status.floorKw)} kW</dd></div>
+            {!!status.reserveKw && <div><dt>Reserved for offline chargers</dt><dd>{fmtKw(status.reserveKw)} kW</dd></div>}
+            {!!status.forecastKw && <div><dt>Extra trend reserve</dt><dd>{fmtKw(status.forecastKw)} kW</dd></div>}
           </dl>
-          {status.chargers?.length === 1 && (
-            <p className="quiet">Charger {status.chargers[0].id} may draw up to {fmtKw(status.chargers[0].limitKw)} kW now{status.chargers[0].paused ? ': paused, not enough spare power' : status.chargers[0].charging ? `, and is drawing ${fmtKw(status.chargers[0].nowKw)} kW` : ', no car charging'}.</p>
-          )}
-          {status.chargers?.length > 1 && (
+          <Alerts alerts={status.alerts} />
+          {status.chargers?.length > 0 && (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th scope="col">Charger</th><th scope="col" className="num">Limit now</th><th scope="col">State</th></tr></thead>
+                <caption className="sr-only">Requested and accepted charger limits in kilowatts</caption>
+                <thead><tr><th scope="col">Charger</th><th scope="col" className="num">Requested kW</th><th scope="col" className="num">Accepted kW</th><th scope="col">State</th></tr></thead>
                 <tbody>
                   {status.chargers.map(c => (
                     <tr key={c.id}>
                       <td className="mono">{c.id}</td>
-                      <td className="num">{fmtKw(c.limitKw)} kW</td>
-                      <td>{c.paused ? 'paused: not enough spare power' : c.charging ? `charging, ${fmtKw(c.nowKw)} kW` : 'no car charging'}</td>
+                      <td className="num">{fmtKw(c.requestedKw)}</td>
+                      <td className="num">{c.limitKw == null ? 'Unconfirmed' : fmtKw(c.limitKw)}</td>
+                      <td>{c.limitKw == null ? 'Waiting for acceptance' : c.paused ? 'Paused' : c.charging ? `${fmtKw(c.nowKw)} kW measured` : 'No active session'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -66,6 +71,112 @@ function Status({ config, status, admin }) {
       )}
     </section>
   );
+}
+
+const PREDICTIVE_STATE = {
+  PREDICTIVE: 'It would share the budget below.',
+  DEGRADED: 'It would hold every limit where it is: the meter reading is getting old.',
+  FALLBACK: 'It would use the safe fallback.',
+  DISABLED: 'It would not run.',
+  ERROR: 'It could not work this round out.',
+};
+
+const kwOrDash = kw => (kw == null ? '-' : fmtKw(kw));
+
+// Shadow mode: what a per-phase predictive controller would do, next to what the live one did.
+// Nothing here is sent to the chargers.
+function Predictive({ p }) {
+  const phased = Boolean(p.budget?.phaseKw || p.grid?.phaseKw);
+  const rows = [
+    ['Grid import', p.grid], ['Chargers at that time', p.ev], ['Building (without chargers)', p.nonEv],
+    ['Reserve', p.reserve], ['Budget for the cars', p.budget],
+  ];
+  return (
+    <section className="panel" aria-labelledby="h-predictive">
+      <div className="panel-head">
+        <h2 id="h-predictive" className="section-title">Predictive check</h2>
+        <span className="tiny">{p.state}, not controlling</span>
+      </div>
+      <p className="hint">
+        Works out what a per-phase predictive controller would allow, using up to 14 days of meter history. It sends nothing
+        to the chargers. Compare its limits with the live ones before relying on it.
+      </p>
+      <p>{PREDICTIVE_STATE[p.state] || p.state}</p>
+      {p.reasons?.length > 0 && <ul className="load-alerts" aria-label="Predictive check notes">{p.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+      {p.measuredAt && (
+        <dl className="facts-grid">
+          <div><dt>Meter reading used</dt><dd>{fmtAgo(p.measuredAt)}</dd></div>
+          <div><dt>Building load</dt><dd>{kwOrDash(p.nonEv?.kw)} kW</dd></div>
+          <div><dt>Reserve</dt><dd>{kwOrDash(p.reserve?.kw)} kW</dd></div>
+          <div><dt>Budget for the cars</dt><dd>{kwOrDash(p.budget?.kw)} kW</dd></div>
+          <div><dt>History used</dt><dd>{p.history?.from ? `${p.history.readings} reading${p.history.readings === 1 ? '' : 's'} since ${fmtDateTime(p.history.from)}` : 'none yet'}</dd></div>
+        </dl>
+      )}
+      {p.historyFeed?.error && <p className="form-error">Meter history: {p.historyFeed.error}. The reserve uses the last hour only.</p>}
+      {phased && p.measuredAt && (
+        <div className="table-wrap">
+          <table className="table">
+            <caption className="sr-only">Predictive check per supply phase, in kilowatts</caption>
+            <thead><tr><th scope="col">kW</th><th scope="col" className="num">Total</th>{['L1', 'L2', 'L3'].map(ph => <th key={ph} scope="col" className="num">{ph}</th>)}</tr></thead>
+            <tbody>
+              {rows.map(([label, v]) => (
+                <tr key={label}>
+                  <th scope="row">{label}</th>
+                  <td className="num">{kwOrDash(v?.kw)}</td>
+                  {['L1', 'L2', 'L3'].map(ph => <td key={ph} className="num">{kwOrDash(v?.phaseKw?.[ph])}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {p.chargers?.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <caption className="sr-only">Predicted and live charger limits</caption>
+            <thead><tr><th scope="col">Charger</th><th scope="col" className="num">Predicted kW</th><th scope="col" className="num">Predicted A</th><th scope="col" className="num">Live kW</th></tr></thead>
+            <tbody>
+              {p.chargers.map(c => (
+                <tr key={c.id}>
+                  <td className="mono">{c.id}</td>
+                  <td className="num">{c.kw == null ? '-' : c.kw === 0 ? 'Paused' : fmtKw(c.kw)}</td>
+                  <td className="num">{c.amps == null || c.kw === 0 ? '-' : `${c.amps} A × ${c.phases}`}</td>
+                  <td className="num">{kwOrDash(c.liveKw)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {p.measuredAt && !p.chargers?.length && <p className="quiet">No car is charging, so there is nothing to share.</p>}
+    </section>
+  );
+}
+
+function Alerts({ alerts }) {
+  if (!alerts?.length) return null;
+  return <ul className="load-alerts" aria-label="Load control warnings" aria-live="polite">
+    {alerts.map((alert, i) => <li key={`${alert.code}-${alert.chargerId || ''}-${i}`}>{alert.message}</li>)}
+  </ul>;
+}
+
+function History({ home }) {
+  const history = useResource(() => api(`/homes/${home.id}/load/history?limit=100`), [home.id]);
+  return <section className="panel" aria-label="Load control history">
+    <div className="panel-head"><h2>Control history</h2><button className="btn btn-small" disabled={history.loading} onClick={history.reload}>Refresh history</button></div>
+    <p className="hint">Latest 100 rounds. Records are kept for 14 days. Limits shown here were accepted by the charger; measured power is checked separately.</p>
+    {history.error && <ErrorBox error={history.error} retry={history.reload} />}
+    {!history.data && history.loading && <Loading what="control history" />}
+    {history.data?.length === 0 && <p className="quiet">No control rounds recorded yet.</p>}
+    {history.data?.length > 0 && <div className="table-wrap"><table className="table">
+      <caption className="sr-only">Recent load control rounds</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Mode</th><th scope="col" className="num">Available kW</th><th scope="col">Warnings</th></tr></thead>
+      <tbody>{history.data.map((row, i) => <tr key={`${row.at}-${i}`}>
+        <td>{fmtDateTime(row.at)}</td><td>{row.status.mode}</td><td className="num">{fmtKw(row.status.spareKw)}</td>
+        <td>{row.status.alerts?.map(a => a.message).join('; ') || 'None'}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </section>;
 }
 
 // A gateway, or a script reading the inverter's API, sends the meter readings with a meter key:
@@ -146,7 +257,7 @@ function SmartMeter({ home, v, setF, feed, feedStatus, onSave, busy }) {
       {!feedStatus ? <p className="quiet">Waiting for the first reading (within a minute of turning the site limit on).</p> : (
         <p className={feedStatus.error ? 'form-error' : 'quiet'}>
           {feedStatus.error ? `Last read: ${feedStatus.error}`
-            : `Last read ${fmtAgo(feedStatus.at)}: grid import ${fmtKw(feedStatus.kw)} kW, measured ${fmtAgo(feedStatus.meterAt)}. ${feedStatus.signConfirmed ? 'Direction confirmed from the meter\'s counters.' : 'Direction not confirmed yet: it is confirmed from the meter\'s counters once power flows.'}`}
+            : `Last read ${fmtAgo(feedStatus.at)}: grid import ${fmtKw(feedStatus.kw)} kW${feedStatus.phaseKw ? ` (L1 ${fmtKw(feedStatus.phaseKw.L1)}, L2 ${fmtKw(feedStatus.phaseKw.L2)}, L3 ${fmtKw(feedStatus.phaseKw.L3)})` : ', no usable phase readings'}, measured ${fmtAgo(feedStatus.meterAt)}. ${feedStatus.signConfirmed ? 'Direction confirmed from the meter\'s counters.' : 'Direction not confirmed yet: it is confirmed from the meter\'s counters once power flows.'}`}
         </p>
       )}
     </form>
@@ -157,6 +268,8 @@ export default function Load({ home, user }) {
   const load = useResource(() => api(`/homes/${home.id}/load`), [home.id]);
   const [f, setF] = useState(null);
   const [reading, setReading] = useState({ kw: '', minutesAgo: '5' });
+  const [phaseReading, setPhaseReading] = useState({ L1: '', L2: '', L3: '' });
+  const [showHistory, setShowHistory] = useState(false);
   const [run, busy] = useAction();
   const admin = can(user, 'load.manage');
 
@@ -169,13 +282,15 @@ export default function Load({ home, user }) {
   if (load.error && !load.data) return <ErrorBox error={load.error} retry={load.reload} />;
   if (!load.data) return <Loading what="site limit" />;
   const { config, status } = load.data;
-  const v = f || Object.fromEntries(Object.entries(config).map(([k, x]) => [k, typeof x === 'boolean' ? x : String(x)]));
+  const v = f || config;
   const set = k => e => setF({ ...v, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
   async function save(e) {
     e.preventDefault();
     const body = {
       ...v, siteLimitKw: Number(v.siteLimitKw), fallbackKw: Number(v.fallbackKw), minCushionKw: Number(v.minCushionKw), staleAfterMin: Number(v.staleAfterMin),
+      chargerStaleAfterS: Number(v.chargerStaleAfterS), rotationMin: Number(v.rotationMin),
+      phaseLimitsKw: v.phaseLimitsKw ? Object.fromEntries(Object.entries(v.phaseLimitsKw).map(([p, kw]) => [p, Number(kw)])) : null,
     };
     const r = await run(() => api(`/homes/${home.id}/load`, { method: 'POST', body }), body.enabled ? 'Site limit saved and on' : 'Site limit saved');
     if (r) { setF(null); load.setData(r); }
@@ -184,6 +299,7 @@ export default function Load({ home, user }) {
   async function sendReading(e) {
     e.preventDefault();
     const body = { kw: Number(reading.kw), minutesAgo: Number(reading.minutesAgo) };
+    if (config.phaseLimitsKw) body.phaseKw = Object.fromEntries(Object.entries(phaseReading).map(([p, kw]) => [p, Number(kw)]));
     const r = await run(() => api(`/homes/${home.id}/load/reading`, { method: 'POST', body }), `Meter reading ${reading.kw} kW added`);
     if (r) { setReading({ ...reading, kw: '' }); load.setData(r); }
   }
@@ -191,6 +307,7 @@ export default function Load({ home, user }) {
   return (
     <div className="stack-lg">
       <Status config={config} status={status} admin={admin} />
+      {config.enabled && status.predictive && <Predictive p={status.predictive} />}
 
       {admin ? (
         <form className="panel" onSubmit={save} aria-labelledby="h-limits">
@@ -213,6 +330,32 @@ export default function Load({ home, user }) {
               {id => <input id={id} type="number" min="5" max="60" step="1" value={v.staleAfterMin} onChange={set('staleAfterMin')} required />}
             </Field>
           </div>
+          <details className="panel-sub load-advanced">
+            <summary>Data freshness, sharing and phase limits</summary>
+            <div className="stack">
+              <div className="row-2">
+                <Field label="Charger power reading expires after (seconds)" hint="An old power reading restricts charging to the fallback budget.">
+                  {id => <input id={id} type="number" min="30" max="600" value={v.chargerStaleAfterS} onChange={set('chargerStaleAfterS')} required />}
+                </Field>
+                <Field label="Sharing turn (minutes)" hint="When cars must wait, a running car moves behind them after its turn.">
+                  {id => <input id={id} type="number" min="1" max="60" value={v.rotationMin} onChange={set('rotationMin')} required />}
+                </Field>
+              </div>
+              <label className="check"><input type="checkbox" checked={v.predictBuilding} onChange={set('predictBuilding')} /><span>Reserve extra power for a rising building-load trend<span className="hint">Uses the recent upward trend during the meter delay. A falling trend never increases the budget.</span></span></label>
+              <label className="check"><input type="checkbox" checked={Boolean(v.phaseLimitsKw)} onChange={e => setF({ ...v, phaseLimitsKw: e.target.checked ? { L1: '', L2: '', L3: '' } : null })} /><span>Limit each supply phase<span className="hint">Requires L1/L2/L3 grid readings (api_solar sends them when the three add up to the total, or a gateway) and the supply phase of each single-phase car. Missing phase data pauses charging.</span></span></label>
+              {v.phaseLimitsKw && <>
+                <div className="row-2">{['L1', 'L2', 'L3'].map(p => <Field key={p} label={`${p} supply limit (kW)`}>
+                  {id => <input id={id} type="number" min="0.1" max="10000" step="0.1" required value={v.phaseLimitsKw[p]} onChange={e => setF({ ...v, phaseLimitsKw: { ...v.phaseLimitsKw, [p]: e.target.value } })} />}
+                </Field>)}</div>
+                {(status.chargers || []).map(c => <Field key={c.id} label={`${c.name || c.id}: supply phase for a single-phase car`}>
+                  {id => <select id={id} value={v.chargerPhaseMap?.[c.id] || ''} onChange={e => {
+                    const map = { ...v.chargerPhaseMap }; if (e.target.value) map[c.id] = e.target.value; else delete map[c.id];
+                    setF({ ...v, chargerPhaseMap: map });
+                  }}><option value="">Not configured</option>{['L1', 'L2', 'L3'].map(p => <option key={p}>{p}</option>)}</select>}
+                </Field>)}
+              </>}
+            </div>
+          </details>
           <div className="actions-left"><button className="btn btn-primary" disabled={busy}>Save limits</button></div>
         </form>
       ) : (
@@ -225,6 +368,9 @@ export default function Load({ home, user }) {
           </dl>
         </section>
       )}
+
+      <div><button className="btn" aria-expanded={showHistory} aria-controls="load-history" onClick={() => setShowHistory(!showHistory)}>{showHistory ? 'Hide control history' : 'Show control history'}</button></div>
+      {showHistory && <div id="load-history"><History home={home} /></div>}
 
       {admin && (
         <section className="panel" aria-labelledby="h-readings">
@@ -244,6 +390,9 @@ export default function Load({ home, user }) {
                 </Field>
                 <button className="btn" disabled={busy}>Add reading</button>
               </div>
+              {config.phaseLimitsKw && <div className="row-2">{['L1', 'L2', 'L3'].map(p => <Field key={p} label={`${p} grid import (kW)`}>
+                {id => <input id={id} type="number" min="-10000" max="10000" step="0.001" required value={phaseReading[p]} onChange={e => setPhaseReading({ ...phaseReading, [p]: e.target.value })} />}
+              </Field>)}</div>}
               <p className="hint">Grid import with the chargers included, negative while exporting. Meters often report about 5 minutes late.</p>
             </form>
           )}

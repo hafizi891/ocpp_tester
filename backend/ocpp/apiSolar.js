@@ -20,9 +20,21 @@
 
 const config = require('../config');
 const homesDb = require('../db/homes');
+const opsDb = require('../db/operations');
 
 const TOKEN_LIFE_MS = 50 * 60_000;   // the JWT lasts an hour: log in again a little before
 const SIGN_MIN_W = 200;              // below this the counters move too slowly to tell the direction
+const HISTORY_EVERY_MS = 60 * 60_000; // 14 days of meter history for the predictive status, hourly
+const HISTORY_HOURS = 336;
+
+// L1/L2/L3 grid power in kW (phases a/b/c), when all three are reported and add up to the total
+// within 0.3 kW (the load manager's own check); otherwise null
+function phaseKw(phases, totalKw, importSign) {
+  const raw = ['a', 'b', 'c'].map(k => phases?.[k]?.active_power_w);
+  if (raw.some(w => w == null || !Number.isFinite(Number(w)))) return null;
+  const [L1, L2, L3] = raw.map(w => Number(w) * importSign / 1000);
+  return Math.abs(L1 + L2 + L3 - totalKw) <= 0.3 ? { L1, L2, L3 } : null;
+}
 
 class ApiSolar {
   constructor({ load, log = console.log, fetchFn = globalThis.fetch }) {
@@ -37,6 +49,7 @@ class ApiSolar {
     // shortcut: kept in memory, so after a restart the sign is learned again from the counters (a few
     // minutes of real power flow); store it with the home if restarts make that gap matter.
     this.signs = new Map();
+    this.historyAt = new Map();   // homeId -> when its meter history was last fetched
   }
 
   enabled() { return Boolean(this.cfg.url && this.cfg.email && this.cfg.password); }
@@ -146,15 +159,42 @@ class ApiSolar {
       }
       const sign = this._learnSign(m);
       const kw = (Number(m.active_power_w) * sign.importSign) / 1000;
-      const result = { meters: choices, devId: m.dev_id, raw: Number(m.active_power_w), kw, meterAt: new Date(m.collect_time).toISOString(), signConfirmed: sign.confirmed };
+      const phases = phaseKw(m.phases, kw, sign.importSign);
+      const result = { meters: choices, devId: m.dev_id, raw: Number(m.active_power_w), kw, phaseKw: phases, meterAt: new Date(m.collect_time).toISOString(), signConfirmed: sign.confirmed };
       try {
-        this.load.addReading(home.id, kw, Date.parse(m.collect_time));
+        this.load.addReading(home.id, kw, Date.parse(m.collect_time), phases);
         this.load.feedResult(home.id, result);
       } catch (err) {
         this.load.feedResult(home.id, { ...result, error: err.message });
       }
+      if (Date.now() - (this.historyAt.get(home.id) || 0) >= HISTORY_EVERY_MS) {
+        this.historyAt.set(home.id, Date.now());
+        await this._history(home.id, m.dev_id, sign.importSign);
+      }
     }
     this.lastPoll = { at: new Date().toISOString(), error: null };
+  }
+
+  // 14 days of one meter's readings, less the chargers' stored power, for the predictive status
+  async _history(homeId, devId, importSign) {
+    try {
+      const body = await this.get(`/meters/history?dev_id=${encodeURIComponent(devId)}&hours=${HISTORY_HOURS}`);
+      const points = (body?.data || []).map(r => {
+        const at = Date.parse(r.collect_time), w = r.active_power_w;
+        if (!Number.isFinite(at) || w == null || !Number.isFinite(Number(w))) return null;
+        const kw = Number(w) * importSign / 1000;
+        return { at, kw, phaseKw: phaseKw(r.phases, kw, importSign) };
+      }).filter(Boolean).sort((a, b) => a.at - b.at);
+      const samples = new Map();
+      for (const s of await opsDb.samplesSince(homeId, points[0]?.at ?? Date.now())) {
+        if (!samples.has(s.charger_id)) samples.set(s.charger_id, []);
+        samples.get(s.charger_id).push({ at: new Date(s.measured_at).getTime(), kw: Number(s.kw) });
+      }
+      this.load.setHistory(homeId, points, samples);
+    } catch (err) {
+      this.load.setHistory(homeId, null, null, / answered 404$/.test(err.message)
+        ? 'api_solar has no /meters/history yet: deploy the api_solar update' : err.message);
+    }
   }
 
   status() {
@@ -162,4 +202,4 @@ class ApiSolar {
   }
 }
 
-module.exports = { ApiSolar };
+module.exports = { ApiSolar, phaseKw };

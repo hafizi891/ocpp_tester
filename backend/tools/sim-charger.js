@@ -89,11 +89,11 @@ class SimCharger extends EventEmitter {
     return res;
   }
 
-  async meter(addWh = 500, watts = 2000) {
+  async meter(addWh = 500, watts = 2000, at = new Date().toISOString()) {
     this.meterWh += addWh;
     return this.call('MeterValues', {
       connectorId: 1, transactionId: this.transactionId,
-      meterValue: [{ timestamp: new Date().toISOString(), sampledValue: [
+      meterValue: [{ timestamp: at, sampledValue: [
         { value: String(this.meterWh), unit: 'Wh', measurand: 'Energy.Active.Import.Register' },
         { value: String(watts), unit: 'W', measurand: 'Power.Active.Import' },
       ] }],

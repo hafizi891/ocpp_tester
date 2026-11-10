@@ -29,6 +29,7 @@ const { OcppHub, chargerIdFromPath } = require('./ocpp/hub');
 const { LoadManager }  = require('./ocpp/loadManager');
 const { PendingChargers } = require('./ocpp/pending');
 const { ApiSolar } = require('./ocpp/apiSolar');
+const { Operations } = require('./operations');
 const pendingDb = require('./db/pendingChargers');
 const { CardSync }     = require('./ocpp/cardSync');
 const { attachLive }   = require('./live');
@@ -72,14 +73,16 @@ async function main() {
 
   const hub = new OcppHub({ log });
   await hub.init();
+  const homeownerInbox=require('./db/homeownerNotifications').attach(hub,log);
   const load = new LoadManager(hub, log);
   await load.init();
   const cardSync = new CardSync({ hub, log, delayMs: config.cardSyncDelayS * 1000 }).start();
   const pending = new PendingChargers({ hub, log });
   const feed = new ApiSolar({ load, log }).start();
+  const operations = new Operations({ hub, load, log }).start();
 
   const ctx = {
-    hub, load, feed, cardSync, pending, log, ocppUrl,
+    hub, load, feed, operations, cardSync, pending, log, ocppUrl,
     publicUrl: config.publicUrl,
     defaultMaxKw: config.defaultChargerMaxKw,
   };
@@ -104,6 +107,8 @@ async function main() {
     ? res.status(403).json({ error: 'a meter key can only send meter readings' }) : next()));
   app.use('/api', require('./api/sites')(ctx));
   app.use('/api', require('./api/homes')(ctx));
+  app.use('/api', require('./api/homeowner')(ctx));
+  app.use('/api', require('./api/operations')(ctx));
   app.use('/api', require('./api/admin')(ctx));
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
@@ -193,10 +198,12 @@ async function main() {
     force.unref();
     timers.forEach(clearInterval);
     server.close();
-    load.close();
     pending.close();
     feed.close();
     hub.close();
+    await homeownerInbox.close();
+    await operations.close();
+    await load.close();
     live.close();
     io.close();
     await pool.end().catch(() => {});

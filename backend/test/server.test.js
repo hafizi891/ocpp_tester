@@ -19,7 +19,8 @@ test.before(async () => {
 
   homeA = (await srv.api('POST', '/api/homes', { name: 'Home A', tariffPerKwh: 0.5 }, admin)).data;
   homeB = (await srv.api('POST', '/api/homes', { name: 'Home B' }, admin)).data;
-  pwA1 = (await srv.api('POST', '/api/chargers', { id: 'A1', homeId: homeA.id, maxKw: 7.4 }, admin)).data.password;
+  // 32 A on each of three phases; tests below use both one- and three-phase cars.
+  pwA1 = (await srv.api('POST', '/api/chargers', { id: 'A1', homeId: homeA.id, maxKw: 22.08, phases: 3 }, admin)).data.password;
   pwB1 = (await srv.api('POST', '/api/chargers', { id: 'B1', homeId: homeB.id }, admin)).data.password;
 
   for (const [username, idTag, homes] of [['drivera', 'TAG-A', [homeA.id]], ['drivera2', 'TAG-A2', [homeA.id]], ['driverb', 'TAG-B', [homeB.id]]]) {
@@ -418,7 +419,7 @@ test('without email set up, sign-up and forgotten passwords say so instead of fa
 });
 
 test('a homeowner keeps car profiles for their own home and uses one on their charger', async () => {
-  let r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Ioniq', maxKw: 7.4, phases: 1 } });
+  let r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_save', profile: { name: 'Ioniq', maxKw: 7.36, phases: 1 } });
   assert.equal(r.data.ok, true, r.data.msg);
   r = await cmd(driverA, homeA, { cmd: 'cpms.car_profiles' });
   const car = r.data.data.profiles.find(p => p.name === 'Ioniq');
@@ -427,9 +428,9 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
   simA1.received.length = 0;
   r = await cmd(driverA, homeA, { cmd: 'cpms.car_profile_apply', id: car.id, charge_point: 'A1' });
   assert.equal(r.data.ok, true, r.data.msg);
-  // In amps for the car's phases: 7.4 kW single-phase = 32.2 A
+  // In amps for the car's phases: 7.36 kW single-phase = 32 A.
   const sent = simA1.received.find(x => x.action === 'SetChargingProfile').payload.csChargingProfiles;
-  assert.deepEqual(sent.chargingSchedule.chargingSchedulePeriod, [{ startPeriod: 0, limit: 32.2, numberPhases: 1 }]);
+  assert.deepEqual(sent.chargingSchedule.chargingSchedulePeriod, [{ startPeriod: 0, limit: 32, numberPhases: 1 }]);
   assert.equal(sent.chargingSchedule.chargingRateUnit, 'A');
 
   // A profile under 6 A per phase is refused, not sent to be ignored
@@ -449,10 +450,10 @@ test('a homeowner keeps car profiles for their own home and uses one on their ch
   assert.notEqual(r.data.ok, true);
 });
 
-test('the live meter keeps the last reading, per phase', async () => {
+test('the live meter keeps the newest reading per phase and ignores older arrivals', async () => {
   await simA1.call('MeterValues', {
     connectorId: 1,
-    meterValue: [{ timestamp: '2026-10-20T08:00:00.000Z', sampledValue: [
+    meterValue: [{ timestamp: new Date().toISOString(), sampledValue: [
       { value: '231.2', unit: 'V', measurand: 'Voltage', phase: 'L1-N' },
       { value: '15.9', unit: 'A', measurand: 'Current.Import', phase: 'L1' },
       { value: '3600', unit: 'W', measurand: 'Power.Active.Import' },
@@ -465,6 +466,10 @@ test('the live meter keeps the last reading, per phase', async () => {
   // The dashboard gets the same reading with the charger (live meter on the charger page)
   const c = (await srv.api('GET', '/api/chargers/A1', undefined, admin)).data;
   assert.deepEqual(c.meter.phases.L1, { voltage: 231.2, current: 15.9 });
+  await simA1.meter(0, 9000, new Date(Date.now() - 60_000).toISOString());
+  const after = (await srv.api('GET', '/api/chargers/A1', undefined, admin)).data;
+  assert.deepEqual(after.meter.phases.L1, { voltage: 231.2, current: 15.9 });
+  assert.equal(after.kw, 3.6);
 });
 
 test('activity filters: type, person, text and time, searched in the database', async () => {

@@ -142,7 +142,8 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     const sim = new SimCharger({ url: srv.ocppUrl, id: 'L1', password: pw, idTag: 'TAG-L' });
     await sim.connect();
     await sim.startSession();
-    await sim.meter(500, 7000);
+    await sim.meter(500, 7000, new Date(Date.now() - 65_000).toISOString());
+    await sim.meter(0, 7000);
 
     const maxProfiles = () => sim.received.filter(r => r.action === 'SetChargingProfile'
       && r.payload.csChargingProfiles.chargingProfilePurpose === 'ChargePointMaxProfile');
@@ -158,10 +159,10 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     const floor = maxProfiles().find(r => r.payload.csChargingProfiles.chargingProfileId === FLOOR_PROFILE_ID).payload.csChargingProfiles;
     assert.equal(floor.stackLevel, 1);
     assert.equal(floor.chargingSchedule.duration, undefined);
-    assert.equal(amps(floor), 8.7);                       // 6 kW, 3-phase
+    assert.equal(amps(floor), 8.6);                       // rounded down to stay within 6 kW
     assert.equal(lastLimit().stackLevel, 2);
     assert.equal(lastLimit().chargingSchedule.duration, 3);
-    assert.equal(amps(lastLimit()), 8.7);
+    assert.equal(amps(lastLimit()), 8.6);
     assert.equal((await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.status.mode, 'no reading');
 
     // Meter 15 kW in total, a minute ago: the building is 15 - 7 (the car) = 8; 20 - 8 - 2 = 10 kW spare.
@@ -170,7 +171,10 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(r.data.status.buildingKw, 8);
     assert.equal(r.data.status.spareKw, 10);
-    await until(() => amps(lastLimit()) === 14.5, { timeout: 10_000 });   // 10 kW, 3-phase
+    const history = await srv.api('GET', `/api/homes/${home.id}/load/history?limit=5`, undefined, admin);
+    assert.equal(history.status, 200);
+    assert.ok(history.data.some(row => row.status.buildingKw === 8));
+    await until(() => amps(lastLimit()) === 14.4, { timeout: 10_000 });   // at most 10 kW, 3-phase
 
     // The building jumps by 7 kW: down at once, and the cushion grows to that jump
     const jump = await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 22, minutesAgo: 0 }, admin);
@@ -211,6 +215,7 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     for (const url of ['/api/homes', `/api/homes/${home.id}/load`, '/api/sites', '/api/fleet', '/api/chargers/L1']) {
       assert.equal((await srv.api('GET', url, undefined, key)).status, 403, url);
     }
+    assert.equal((await srv.api('GET', `/api/homes/${home.id}/load/history`, undefined, key)).status, 403);
     assert.equal((await srv.api('POST', '/api/chargers/L1/commands', { action: 'Reset', payload: { type: 'Soft' } }, key)).status, 403);
     const { io } = require('socket.io-client');
     const live = io(srv.base, { auth: { token: key }, transports: ['websocket'], reconnection: false });
@@ -225,8 +230,10 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     assert.equal((await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 9 }, key)).status, 401);
 
     // Off: both profiles are removed
-    await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: false }, admin);
-    await until(() => sim.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id).sort().join() === `${FLOOR_PROFILE_ID},${LIMIT_PROFILE_ID}`);
+    const off = await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: false }, admin);
+    assert.equal(off.status, 200, JSON.stringify(off.data));
+    assert.deepEqual([...new Set(sim.received.filter(x => x.action === 'ClearChargingProfile').map(x => x.payload.id))].sort(),
+      [FLOOR_PROFILE_ID, LIMIT_PROFILE_ID], JSON.stringify(off.data));
     sim.close();
   } finally {
     await srv.stop();

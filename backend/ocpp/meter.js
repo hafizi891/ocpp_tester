@@ -37,4 +37,19 @@ function meterReading(samples, at) {
   return { at, phases: sorted, total };
 }
 
-module.exports = { meterReading };
+function powerKw(samples) {
+  const powers = samples.filter(s => s.measurand === 'Power.Active.Import');
+  const total = powers.find(s => !s.phase);
+  const asKw = s => Number(s.value) / (String(s.unit).toLowerCase() === 'kw' ? 1 : 1000);
+  if (total) return asKw(total);
+  const phases = ['L1', 'L2', 'L3'].map(p => powers.find(s => s.phase === p || s.phase === `${p}-N`)).filter(Boolean);
+  if (phases.length) return phases.reduce((sum, s) => sum + asKw(s), 0);
+  const currents = samples.filter(s => s.measurand === 'Current.Import');
+  const voltage = samples.find(s => s.measurand === 'Voltage');
+  if (!currents.length || !voltage) return null;
+  const aggregate = currents.find(s => !s.phase);
+  const amps = aggregate ? Number(aggregate.value) : currents.reduce((sum, s) => sum + Number(s.value), 0);
+  return amps * Number(voltage.value) / 1000;
+}
+
+module.exports = { meterReading, powerKw };
