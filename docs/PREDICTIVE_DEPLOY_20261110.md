@@ -1,5 +1,34 @@
 # Predictive check deployed to the live CPMS, 10 November 2026
 
+## Update, 13:17 UTC: production now runs this project as is
+
+A second release the same evening replaced the ported build below with this project at commit
+`d832be8`. Production had been built from commit `3c8b804` (plus the 9 Nov homeowner patch), so
+these commits reached it for the first time: `1d8314a` (one panel per job), `08540e2` (full width,
+charger picture), `0840f74` (cards for one charger per home), `f1905c5` and `2403646` (smart meter
+through api_solar, home linked to its station), `8efc590` (charger settings page), `2efd40e`
+(activity filters, live meter), `0a5e100` (chargers known by ID), and the operations dashboard.
+
+- Checked first: every line production had over `3c8b804` is in this project (two lines differed
+  only in spacing), and production's frontend was exactly `3c8b804`.
+- Meter readings: production's direct Huawei reader is replaced by api_solar. Production's `.env`
+  had no FusionSolar settings, so nothing was reading meters before. **api_solar is not configured
+  yet**: add `API_SOLAR_URL`, `API_SOLAR_EMAIL` and `API_SOLAR_PASSWORD` to
+  `~/solgrid/deploy/.env`, then `docker compose up -d --no-build cpms`.
+- `~/solgrid/deploy/docker-compose.yml` now passes the `API_SOLAR_*` settings instead of
+  `FUSIONSOLAR_*`; `.env.example` updated to match. Migration `013_home_station.sql` applied.
+- Verified: 99 of 99 tests on the shipped commit; after deploy the container is healthy with no
+  restarts, public health `{"ok":true,"chargersOnline":1}`, the served dashboard is the new build,
+  and signed-in reads of homes, chargers, operations, power graph, charger page, site limit and
+  activity all answer 200.
+- Image `solgrid-cpms:full-20261110` (also `latest`), built from the full Dockerfile on the server.
+  Roll back to the ported build: `docker tag solgrid-cpms:pre-full-20261110 solgrid-cpms:latest`,
+  restore `docker-compose.yml.before`, then `docker compose up -d --no-build cpms`. Backups (database,
+  previous source, compose file) are in `~/solgrid-upgrade-backups/full-20261110/`.
+- `~/solgrid-src` on the server is now this commit.
+
+The rest of this document describes the first release (the ported build).
+
 The live CPMS (`https://cpms.hafizitech.cloud`, server `ocpp-prod`) now runs the reliable load
 controller from this project and the predictive check in shadow mode. Deployed 12:45 UTC
 (20:45 Malaysia time), with no charging session active.
