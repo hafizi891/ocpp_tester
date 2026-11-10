@@ -112,14 +112,23 @@ test('api_solar: a home is linked to its station, its smart meter is read, the s
     assert.equal((await srv.api('POST', '/api/homes', { name: 'Copy', stationCode: 'NE=111' }, admin)).status, 409);
     assert.equal((await srv.api('POST', '/api/homes', { name: 'Bad', stationCode: 'bad code!' }, admin)).status, 400);
 
-    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20 }, admin)).status, 200);
     const status = async id => (await srv.api('GET', `/api/homes/${id}/load`, undefined, admin)).data.status;
-    // Once the counters showed the direction: -8000 W is 8 kW drawn from the grid
-    await until(async () => (await status(home.id)).feed?.signConfirmed, { timeout: 10_000 });
+    // Read and shown while the site limit is still off. Huawei default: positive is export, so
+    // -8000 W is 8 kW drawn from the grid
     await until(async () => (await status(home.id)).reading?.kw === 8, { timeout: 10_000 });
-    const st = await status(home.id);
+    let st = await status(home.id);
+    assert.equal(st.mode, 'off');
     assert.equal(st.feed.devId, '9001');
     assert.equal(st.feed.raw, -8000);
+    assert.equal(st.feed.exportPositive, true);
+    // The meter setting can be saved before any site limit is set
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { meterExportPositive: true }, admin)).status, 200);
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20 }, admin)).status, 200);
+    // A meter that counts import as positive: the same raw value is now export
+    assert.equal((await srv.api('POST', `/api/homes/${home.id}/load`, { meterExportPositive: false }, admin)).status, 200);
+    await until(async () => (await status(home.id)).feed?.kw === -8, { timeout: 10_000 });
+    st = await status(home.id);
+    assert.equal(st.feed.exportPositive, false);
 
     // Two meters: pick the grid meter first
     const two = (await srv.api('POST', '/api/homes', { name: 'Two meters', stationCode: 'NE=222' }, admin)).data;

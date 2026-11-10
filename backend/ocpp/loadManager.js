@@ -29,6 +29,10 @@ const DEFAULTS = {
   enabled: false, siteLimitKw: 0, fallbackKw: 6, minCushionKw: 2, staleAfterMin: 15,
   // Which smart meter of the home's station (homes.station_code) is the grid meter, when it has more than one
   apiSolarMeter: '',
+  // Huawei power sensors count power fed into the grid as positive (their default): grid import is
+  // then the negative of active_power. The meter's own counters cannot tell, since api_solar names
+  // them by the same assumption, so staff confirm it once per meter.
+  meterExportPositive: true,
   chargerStaleAfterS: 120, rotationMin: 5, predictBuilding: false,
   phaseLimitsKw: null, chargerPhaseMap: {},
 };
@@ -203,17 +207,17 @@ class LoadManager {
     };
   }
 
-  // Homes with the site limit on (api_solar reads the meters of those linked to a station)
-  enabledHomeIds() {
-    return [...this.homes].filter(([, h]) => h.cfg.enabled).map(([homeId]) => homeId);
-  }
-
   // The meter picked for a home whose station has several, or ''
   meterChoice(homeId) {
     return this._home(homeId).cfg.apiSolarMeter || '';
   }
 
-  // The last api_solar result for a home: { raw, kw, meterAt, signConfirmed, meters } or { error }, for the dashboard
+  // Whether the home's meter counts export as positive (see DEFAULTS)
+  meterExportPositive(homeId) {
+    return this._home(homeId).cfg.meterExportPositive !== false;
+  }
+
+  // The last api_solar result for a home: { raw, kw, meterAt, exportPositive, meters } or { error }, for the dashboard
   feedResult(homeId, result) {
     this._home(homeId).feed = { ...result, at: new Date().toISOString() };
   }
@@ -245,8 +249,10 @@ class LoadManager {
     }
     if (next.apiSolarMeter && !/^\d{1,19}$/.test(next.apiSolarMeter)) throw httpError(400, 'meter: its device ID (digits)');
     if (next.enabled && !(next.siteLimitKw > 0 && next.siteLimitKw <= 10000)) throw httpError(400, 'site limit: more than 0 and at most 10000 kW');
-    if (!(next.fallbackKw >= 0 && next.fallbackKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'fallback: 0 up to the site limit');
-    if (!(next.minCushionKw >= 0 && next.minCushionKw <= Math.max(next.siteLimitKw, 0))) throw httpError(400, 'cushion: 0 up to the site limit');
+    // Before a site limit is set (0), other settings such as the meter can still be saved
+    const cap = next.siteLimitKw > 0 ? next.siteLimitKw : 10000;
+    if (!(next.fallbackKw >= 0 && next.fallbackKw <= cap)) throw httpError(400, 'fallback: 0 up to the site limit');
+    if (!(next.minCushionKw >= 0 && next.minCushionKw <= cap)) throw httpError(400, 'cushion: 0 up to the site limit');
     if (!(next.staleAfterMin >= 5 && next.staleAfterMin <= 60)) throw httpError(400, 'reading too old after: 5 to 60 minutes');
     if (!(next.chargerStaleAfterS >= 30 && next.chargerStaleAfterS <= 600)) throw httpError(400, 'charger reading expiry: 30 to 600 seconds');
     if (!(next.rotationMin >= 1 && next.rotationMin <= 60)) throw httpError(400, 'rotation: 1 to 60 minutes');
@@ -287,8 +293,9 @@ class LoadManager {
     if (h.readings.length > MAX_READINGS) h.readings.splice(0, h.readings.length - MAX_READINGS);
     this._prune(h);
     // A reading acts at once (a jump in the building load cuts the cars straight away), but at most
-    // every READING_TICK_GAP_MS; the regular round takes any later one
-    if (!h.readingTickAt || Date.now() - h.readingTickAt >= READING_TICK_GAP_MS) {
+    // every READING_TICK_GAP_MS; the regular round takes any later one. With the site limit off the
+    // reading is only kept and shown.
+    if (h.cfg.enabled && (!h.readingTickAt || Date.now() - h.readingTickAt >= READING_TICK_GAP_MS)) {
       h.readingTickAt = Date.now();
       this.tick(homeId);
     }

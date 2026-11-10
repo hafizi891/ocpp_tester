@@ -13,17 +13,19 @@
 // A home is linked to its station by its station code (homes.station_code). A station can have two
 // meters: with one it is used, with more the home picks the grid meter (load config apiSolarMeter).
 //
-// Sign: api_solar documents active_power_w > 0 as drawing from the grid, but asks to check it once per
-// site. So SolGrid checks it itself, from the meter's own counters: while the import counter rises
-// (and export does not) the power's sign is the import direction, and the other way round. Until a
-// meter has shown that, its documented sign is used and the dashboard says it is not confirmed yet.
+// Sign: Huawei power sensors count power fed into the grid as positive by default, so grid import is
+// the negative of active_power_w (load config meterExportPositive, on by default; staff confirm it
+// once against the meter). The counters cannot settle it: api_solar names import_kwh_total and
+// export_kwh_total by its own assumption that positive is import, so on a Huawei-default meter they
+// are swapped too and agree with the wrong sign.
+//
+// Every home linked to a station is read, site limit on or off: with it off the reading is shown only.
 
 const config = require('../config');
 const homesDb = require('../db/homes');
 const opsDb = require('../db/operations');
 
 const TOKEN_LIFE_MS = 50 * 60_000;   // the JWT lasts an hour: log in again a little before
-const SIGN_MIN_W = 200;              // below this the counters move too slowly to tell the direction
 const HISTORY_EVERY_MS = 60 * 60_000; // 14 days of meter history for the predictive status, hourly
 const HISTORY_HOURS = 336;
 
@@ -45,10 +47,6 @@ class ApiSolar {
     this.token = null;
     this.tokenAt = 0;
     this.lastPoll = { at: null, error: null };
-    // dev_id -> { importSign: 1 | -1, confirmed, imp, exp, at }
-    // shortcut: kept in memory, so after a restart the sign is learned again from the counters (a few
-    // minutes of real power flow); store it with the home if restarts make that gap matter.
-    this.signs = new Map();
     this.historyAt = new Map();   // homeId -> when its meter history was last fetched
   }
 
@@ -112,31 +110,9 @@ class ApiSolar {
     return out;
   }
 
-  // The import direction of a meter's power, learned from its counters (see the top of this file)
-  _learnSign(m) {
-    const s = this.signs.get(m.dev_id) || { importSign: 1, confirmed: false };
-    const imp = Number(m.import_kwh_total), exp = Number(m.export_kwh_total), p = Number(m.active_power_w);
-    if (s.at && s.at !== m.collect_time && Number.isFinite(imp) && Number.isFinite(exp) && Math.abs(p) >= SIGN_MIN_W) {
-      const dImp = imp - s.imp, dExp = exp - s.exp;
-      let sign = null;
-      if (dImp > 0 && dExp <= 0) sign = Math.sign(p);
-      else if (dExp > 0 && dImp <= 0) sign = -Math.sign(p);
-      if (sign) {
-        if (sign !== s.importSign) this.log(`api_solar: meter ${m.dev_id} counts grid import as ${sign > 0 ? 'positive' : 'negative'} power`);
-        s.importSign = sign;
-        s.confirmed = true;
-      }
-    }
-    Object.assign(s, { imp, exp, at: m.collect_time });
-    this.signs.set(m.dev_id, s);
-    return s;
-  }
-
-  // One round: every home with the site limit on and a station gets its meter's newest reading
+  // One round: every home linked to a station gets its meter's newest reading
   async poll() {
-    const homeIds = this.load.enabledHomeIds();
-    if (!homeIds.length) return;
-    const homes = (await homesDb.list(homeIds)).filter(h => h.stationCode);
+    const homes = (await homesDb.list()).filter(h => h.stationCode);
     if (!homes.length) return;
     const all = await this.meters([...new Set(homes.map(h => h.stationCode))]);
     for (const home of homes) {
@@ -157,10 +133,11 @@ class ApiSolar {
         this.load.feedResult(home.id, { meters: choices, devId: m.dev_id, error: m.collect_time ? `the meter's newest reading in api_solar is ${Math.round((m.age_seconds || 0) / 60)} min old` : 'the meter has no reading yet' });
         continue;
       }
-      const sign = this._learnSign(m);
-      const kw = (Number(m.active_power_w) * sign.importSign) / 1000;
-      const phases = phaseKw(m.phases, kw, sign.importSign);
-      const result = { meters: choices, devId: m.dev_id, raw: Number(m.active_power_w), kw, phaseKw: phases, meterAt: new Date(m.collect_time).toISOString(), signConfirmed: sign.confirmed };
+      const exportPositive = this.load.meterExportPositive(home.id);
+      const importSign = exportPositive ? -1 : 1;
+      const kw = (Number(m.active_power_w) * importSign) / 1000;
+      const phases = phaseKw(m.phases, kw, importSign);
+      const result = { meters: choices, devId: m.dev_id, raw: Number(m.active_power_w), kw, phaseKw: phases, meterAt: new Date(m.collect_time).toISOString(), exportPositive };
       try {
         this.load.addReading(home.id, kw, Date.parse(m.collect_time), phases);
         this.load.feedResult(home.id, result);
@@ -169,7 +146,7 @@ class ApiSolar {
       }
       if (Date.now() - (this.historyAt.get(home.id) || 0) >= HISTORY_EVERY_MS) {
         this.historyAt.set(home.id, Date.now());
-        await this._history(home.id, m.dev_id, sign.importSign);
+        await this._history(home.id, m.dev_id, importSign);
       }
     }
     this.lastPoll = { at: new Date().toISOString(), error: null };

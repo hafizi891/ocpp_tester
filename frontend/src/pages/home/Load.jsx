@@ -239,12 +239,13 @@ function SmartMeter({ home, v, setF, feed, feedStatus, onSave, busy }) {
     return <div className="panel-sub">{title}<p className="quiet">This home is not linked to a FusionSolar station yet: Edit home, then pick its station.</p></div>;
   }
   const meters = feedStatus?.meters || [];
+  const exportPositive = v.meterExportPositive !== false;
   return (
     <form className="panel-sub" onSubmit={onSave}>
       {title}
       <p>Station <span className="mono">{home.stationCode}</span>{feedStatus?.devId && <> · meter <span className="mono">{feedStatus.devId}</span></>}</p>
-      {meters.length > 1 && (
-        <div className="inline-form">
+      <div className="inline-form">
+        {meters.length > 1 && (
           <Field label="Grid meter" hint="This station has several meters: the one at the grid connection">
             {id => (
               <select id={id} value={v.apiSolarMeter} onChange={e => setF({ ...v, apiSolarMeter: e.target.value })}>
@@ -253,14 +254,27 @@ function SmartMeter({ home, v, setF, feed, feedStatus, onSave, busy }) {
               </select>
             )}
           </Field>
-          <button className="btn btn-primary" disabled={busy}>Save meter</button>
-        </div>
-      )}
-      {!feedStatus ? <p className="quiet">Waiting for the first reading (within a minute of turning the site limit on).</p> : (
-        <p className={feedStatus.error ? 'form-error' : 'quiet'}>
-          {feedStatus.error ? `Last read: ${feedStatus.error}`
-            : `Last read ${fmtAgo(feedStatus.at)}: grid import ${fmtKw(feedStatus.kw)} kW${feedStatus.phaseKw ? ` (L1 ${fmtKw(feedStatus.phaseKw.L1)}, L2 ${fmtKw(feedStatus.phaseKw.L2)}, L3 ${fmtKw(feedStatus.phaseKw.L3)})` : ', no usable phase readings'}, measured ${fmtAgo(feedStatus.meterAt)}. ${feedStatus.signConfirmed ? 'Direction confirmed from the meter\'s counters.' : 'Direction not confirmed yet: it is confirmed from the meter\'s counters once power flows.'}`}
-        </p>
+        )}
+        <Field label="Positive meter power means" hint="Huawei meters count power fed into the grid as positive">
+          {id => (
+            <select id={id} value={String(exportPositive)} onChange={e => setF({ ...v, meterExportPositive: e.target.value === 'true' })}>
+              <option value="true">Export to the grid (Huawei default)</option>
+              <option value="false">Import from the grid</option>
+            </select>
+          )}
+        </Field>
+        <button className="btn btn-primary" disabled={busy}>Save meter</button>
+      </div>
+      {!feedStatus ? <p className="quiet">Waiting for the first reading (within a minute).</p> : feedStatus.error ? (
+        <p className="form-error">Last read: {feedStatus.error}</p>
+      ) : (
+        <>
+          <p className="quiet">
+            Last read {fmtAgo(feedStatus.at)}: the meter shows {Math.round(feedStatus.raw)} W, so grid import is <strong>{fmtKw(feedStatus.kw)} kW</strong>
+            {feedStatus.phaseKw ? ` (L1 ${fmtKw(feedStatus.phaseKw.L1)}, L2 ${fmtKw(feedStatus.phaseKw.L2)}, L3 ${fmtKw(feedStatus.phaseKw.L3)})` : ', no usable phase readings'}, measured {fmtAgo(feedStatus.meterAt)}.
+          </p>
+          <p className="hint">Check the direction once: at night, with no solar, the house draws from the grid, so grid import must be positive. If it is negative, change the setting above.</p>
+        </>
       )}
     </form>
   );
