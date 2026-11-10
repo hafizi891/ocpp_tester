@@ -513,3 +513,4 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 /* Home form: the station picker as its own group at the top */
 .station-pick { border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 12px 14px 14px; }
 .station-pick legend { padding: 0 6px; }
+.station-linked { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
