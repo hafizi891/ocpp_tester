@@ -40,7 +40,7 @@ export default function Home({ id, tab, user }) {
     <div className="stack-lg">
       <div className="page-head">
         <div>
-          {staff && <a className="crumb" href="#/">Fleet</a>}
+          {staff && <a className="crumb" href="#/homes">Homes</a>}
           <h1>{h.name}</h1>
           <p className="quiet">
             {[h.address, h.stationCode && `station ${h.stationCode}`, `RM ${Number(h.tariffPerKwh).toFixed(2)} per kWh`]

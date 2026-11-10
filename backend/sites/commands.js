@@ -226,6 +226,8 @@ command('ocpp.set_limit', 'chargers.control', async (ctx, req) => {
       + 'set at least that, or stop charging instead');
   }
   const amps = P.ampsFor(kw, phases);
+  const ceilingProblem=P.carProfileProblem({maxKw:kw,phases},point);
+  if(ceilingProblem) throw new CommandError(ceilingProblem);
   const { running } = await sendLimit(ctx, point.id, P.limitPayload(kw, phases));
   return [`${point.id} now limits charging to ${kw} kW (${amps} A per phase, ${phases}-phase).${L.runningText(running)}`,
     { kw, amps, phases, session: running }];
@@ -424,11 +426,10 @@ function carProfileBody(profile) {
   const maxKw = Number(profile.maxKw);
   if (!name) throw new CommandError('name is required');
   if (!(maxKw > 0 && maxKw <= 350)) throw new CommandError('maxKw must be between 0 and 350');
-  const schedule = profile.schedule || { type: 'always' };
-  if (typeof schedule !== 'object' || !['always', 'daily', 'once'].includes(schedule.type)) {
-    throw new CommandError("schedule type must be 'always', 'daily' or 'once'");
-  }
-  return { name, maxKw, phases: profile.phases === 1 ? 1 : 3, color: profile.color || null, schedule };
+  let schedule;
+  try { schedule=P.normalizeSchedule(profile.schedule); } catch(e) { throw new CommandError(e.message); }
+  if(![1,3].includes(Number(profile.phases))) throw new CommandError('phases must be 1 or 3');
+  return { name, maxKw, phases: Number(profile.phases), color: profile.color || null, schedule };
 }
 
 command('cpms.car_profile_save', 'profiles.manage', async (ctx, req) => {
@@ -453,10 +454,12 @@ command('cpms.car_profile_delete', 'profiles.manage', async (ctx, req) => {
 command('cpms.car_profile_apply', 'profiles.apply', async (ctx, req) => {
   const profile = await profilesDb.getCar(Number(req.id));
   if (!profile || profile.homeId !== ctx.home.id) throw new CommandError(`unknown car profile ${req.id}`);
-  const problem = P.carProfileProblem(profile);
-  if (problem) throw new CommandError(problem);
   const point = find(ctx, cpArg(req));
-  const { running } = await sendLimit(ctx, point.id, P.carProfilePayload(profile, ctx.home.timezone));
+  const problem = P.carProfileProblem(profile,point);
+  if (problem) throw new CommandError(problem);
+  const result=await require('../ocpp/planService').applyPlan({hub:ctx.hub,home:ctx.home,user:ctx.user,charger:point,profile});
+  if(result.reply.status!=='Accepted') throw new CommandError(`Charger ${result.reply.status || 'did not accept plan'}`);
+  const {running}=result;
   return [`${point.id} now uses car profile "${profile.name}" (${profile.maxKw} kW).${L.runningText(running)}`, { session: running }];
 });
 

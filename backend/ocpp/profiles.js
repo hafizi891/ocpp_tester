@@ -13,6 +13,7 @@
 const SESSION_PROFILE_ID    = 10;
 const SESSION_TX_PROFILE_ID = 11;
 const MAX_PROFILE_ID        = 1;
+const S = require('./schedules');
 
 // Per phase, for kW <-> A. IEC 61851: a charger cannot offer less than 6 A, and below that it
 // stops instead; so a 3-phase charger that cannot switch to 1 phase runs at 4.14 kW at least.
@@ -49,18 +50,32 @@ function txProfile(id, stackLevel, extra) {
 }
 
 // Why a car profile cannot be applied (its kW is under 6 A per phase for the car), or null
-function carProfileProblem(profile) {
-  const phases = profile.phases || 3;
-  if (ampsFor(profile.maxKw, phases) >= MIN_AMPS) return null;
-  return `car profile "${profile.name}" is ${profile.maxKw} kW, below the lowest a ${phases}-phase car can charge `
-    + `(${minKw(phases)} kW, ${MIN_AMPS} A per phase); raise it to at least that`;
+function carProfileProblem(profile, charger) {
+  const phases = Number(profile.phases), kw=Number(profile.maxKw);
+  if (![1,3].includes(phases)||!Number.isFinite(kw)||kw<=0||kw>350) return 'Invalid charging rate or phases';
+  if (ampsFor(kw,phases)<MIN_AMPS) return `The minimum rate is ${MIN_AMPS} A per phase (${minKw(phases)} kW)`;
+  if (charger) {
+    const installedPhases=Number(charger.phases), installedKw=Number(charger.maxKw);
+    if (![1,3].includes(installedPhases)||!Number.isFinite(installedKw)||installedKw<=0) return 'Installer must confirm the installed rating and phases';
+    if (phases>installedPhases || ampsFor(kw,phases)>installedKw*1000/(VOLTS*installedPhases)+0.001) return 'Charging plan exceeds the installed per-phase current or phases';
+  }
+  try { S.normalizeSchedule(profile.schedule); } catch(e) { return e.message; }
+  return null;
 }
 
 // In amps per phase, for the car's own phases (a 1-phase car draws one phase on any charger)
 function carProfilePayload(profile, timeZone = 'UTC') {
   const phases = profile.phases || 3;
-  const sched  = profile.schedule || { type: 'always' };
+  const sched  = S.normalizeSchedule(profile.schedule);
   const on     = { limit: ampsFor(profile.maxKw, phases), numberPhases: phases };
+
+  if (sched.type === 'weekly') {
+    const now=new Date(), offset=S.stableOffset(timeZone,now), civil=S.localParts(timeZone,now).civil;
+    const day=new Date(civil).getUTCDay()||7;
+    const monday=Math.floor(civil/86400000)*86400000-(day-1)*86400000-offset;
+    return txProfile(SESSION_PROFILE_ID,0,{chargingProfileKind:'Recurring',recurrencyKind:'Weekly',
+      chargingSchedule:{startSchedule:new Date(monday).toISOString(),chargingRateUnit:'A',chargingSchedulePeriod:S.weeklyPeriods(sched,on)}});
+  }
 
   if (sched.type === 'daily') {
     const start = timeToSec(sched.start), end = timeToSec(sched.end);
@@ -74,9 +89,14 @@ function carProfilePayload(profile, timeZone = 'UTC') {
     });
   }
   if (sched.type === 'once') {
+    const anchor=new Date(Math.min(Date.now(),Date.parse(sched.from))-1000).toISOString();
     return txProfile(SESSION_PROFILE_ID, 0, {
-      chargingProfileKind: 'Absolute', validFrom: sched.from, validTo: sched.to,
-      chargingSchedule: { startSchedule: sched.from, chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, ...on }] },
+      chargingProfileKind: 'Absolute',
+      chargingSchedule: { startSchedule: anchor, chargingRateUnit: 'A', chargingSchedulePeriod: [
+        {startPeriod:0,limit:0},
+        {startPeriod:Math.round((Date.parse(sched.from)-Date.parse(anchor))/1000),...on},
+        {startPeriod:Math.round((Date.parse(sched.to)-Date.parse(anchor))/1000),limit:0},
+      ] },
     });
   }
   return limitPayload(profile.maxKw, phases);
@@ -120,6 +140,7 @@ function maxCurrentPayload(amps, phases = 3) {
 }
 
 module.exports = {
+  normalizeSchedule:S.normalizeSchedule,
   SESSION_PROFILE_ID, SESSION_TX_PROFILE_ID, MAX_PROFILE_ID, MIN_AMPS,
   carProfilePayload, carProfileProblem, limitPayload, sessionLimitPayload, forSession, maxCurrentPayload,
   localMidnightIso, ampsFor, minKw, phasesFromMeter,

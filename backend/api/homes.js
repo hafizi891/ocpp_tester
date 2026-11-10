@@ -14,6 +14,7 @@ const ocppDb     = require('../db/ocpp');
 const { audit }  = require('../db/misc');
 const P          = require('../ocpp/profiles');
 const { applyLimit } = require('../ocpp/limits');
+const { applyPlan } = require('../ocpp/planService');
 const { hashPassword, newPassword, randomToken, sha256 } = require('../auth/crypto');
 const apiKeys    = require('../db/apiKeys');
 const { API_KEY_PREFIX } = require('../auth/sessions');
@@ -52,7 +53,7 @@ module.exports = function homeRoutes(ctx) {
   const loadCharger = req => chargerFor(req.user, req.params.chargerId);
 
   // Drivers only ever see sessions of their own card
-  const ownTag = user => (ownCardOnly(user) ? user.idTag || '\u0000none' : undefined);
+  const ownTag = user => (ownCardOnly(user) ? user.idTag || null : undefined);
 
   function homeBody(b, partial) {
     const out = {
@@ -150,7 +151,7 @@ module.exports = function homeRoutes(ctx) {
       homes: homeRows.map(h => {
         const list = hub.list([h.id]).map(c => {
           const s = last.get(c.id);
-          return { ...c, lastSession: s && (!tag || s.idTag === tag) ? s : null };
+          return { ...c, lastSession: s && (!ownCardOnly(req.user) || (tag && s.idTag === tag)) ? s : null };
         });
         return {
           ...h,
@@ -299,6 +300,7 @@ module.exports = function homeRoutes(ctx) {
       scope = [id];
     }
     if (req.query.chargerId) chargerFor(req.user, String(req.query.chargerId));
+    if (ownCardOnly(req.user) && !req.user.idTag) return res.json([]);
     const rows = await sessionsDb.list({
       homeIds: scope, chargerId: req.query.chargerId ? String(req.query.chargerId) : undefined,
       idTag: ownTag(req.user), from: req.query.from || undefined, to: req.query.to || undefined,
@@ -326,7 +328,9 @@ module.exports = function homeRoutes(ctx) {
     const list = hub.list([home.id]);
     const online = list.filter(c => c.connectionState === 'connected');
     let t;
-    if (tag) {
+    if (ownCardOnly(req.user) && !tag) {
+      t = {active:0,kwh_since:0,amount_since:0,kwh_all:0,amount_all:0};
+    } else if (tag) {
       const all = await sessionsDb.list({ homeIds: [home.id], idTag: tag, limit: 2000 });
       const today = all.filter(s => new Date(s.startedAt) >= midnight);
       t = {
@@ -352,6 +356,7 @@ module.exports = function homeRoutes(ctx) {
   r.get('/homes/:homeId/energy', wrap(async (req, res) => {
     const home = await loadHome(req);
     const days = Math.max(1, Math.min(400, Number(req.query.days) || 30));
+    if (ownCardOnly(req.user) && !req.user.idTag) return res.json({timezone:home.timezone,tariffPerKwh:home.tariffPerKwh,days:[]});
     res.json({ timezone: home.timezone, tariffPerKwh: home.tariffPerKwh, days: await sessionsDb.daily(home.id, home.timezone, days, ownTag(req.user) || null) });
   }));
 
@@ -392,14 +397,9 @@ module.exports = function homeRoutes(ctx) {
     const maxKw = Number(b.maxKw);
     if (!name) throw httpError(400, 'name is required');
     if (!(maxKw > 0 && maxKw <= 350)) throw httpError(400, 'max kW must be between 0 and 350');
-    const schedule = b.schedule || { type: 'always' };
-    if (!['always', 'daily', 'once'].includes(schedule.type)) throw httpError(400, "schedule type must be 'always', 'daily' or 'once'");
-    if (schedule.type === 'daily' && !(/^\d{2}:\d{2}$/.test(schedule.start) && /^\d{2}:\d{2}$/.test(schedule.end))) {
-      throw httpError(400, 'daily schedule needs start and end as HH:MM');
-    }
-    if (schedule.type === 'once' && !(Date.parse(schedule.from) && Date.parse(schedule.to))) {
-      throw httpError(400, 'one-off schedule needs from and to dates');
-    }
+    let schedule;
+    try { schedule=P.normalizeSchedule(b.schedule); } catch(e) { throw httpError(400,e.message); }
+    if (![1,3].includes(Number(b.phases))) throw httpError(400,'phases must be 1 or 3');
     return { name, maxKw, phases: Number(b.phases) === 1 ? 1 : 3, color: optionalString(b.color, 20, 'color') || null, schedule };
   }
 
@@ -442,18 +442,23 @@ module.exports = function homeRoutes(ctx) {
     if (!chargerId) throw httpError(400, 'chargerId is required when the home has more than one charger');
     const c = list.find(x => x.id === chargerId);
     if (!c) throw httpError(404, 'charger not found in this home');
-    const problem = P.carProfileProblem(p);
+    const problem = P.carProfileProblem(p,c);
     if (problem) throw httpError(400, problem);
     // For new sessions and for the session charging now (ocpp/limits.js)
-    const result = await applyLimit(hub, c.id, P.carProfilePayload(p, home.timezone), { requestedBy: req.user.username });
+    const result = await applyPlan({hub,home,user:req.user,charger:c,profile:p});
     await audit(req.user.username, 'car_profile.applied', { name: p.name, charger: c.id }, home.id);
-    res.json({ reply: { status: result.status }, running: result.running });
+    res.json(result);
   }));
 
   // ------------------------------------------------------------- site load management
 
   r.get('/homes/:homeId/load', requirePermission('load.view'), wrap(async (req, res) => {
     res.json({ ...ctx.load.get((await loadHome(req)).id), feed: ctx.feed.status() });
+  }));
+
+  r.get('/homes/:homeId/load/history', requirePermission('load.view'), wrap(async (req, res) => {
+    const home = await loadHome(req);
+    res.json(await require('../db/load').history(home.id, req.query.limit));
   }));
 
   // Stations in api_solar, to link a home to its FusionSolar station (smart meter), or make a home from one
@@ -485,7 +490,9 @@ module.exports = function homeRoutes(ctx) {
     if (kw === undefined) throw httpError(400, 'send kw or watts: the site total, chargers included');
     const at = b.at !== undefined ? (typeof b.at === 'number' ? b.at * 1000 : Date.parse(b.at))
       : Date.now() - (Number(b.minutesAgo) || 0) * 60_000;
-    const result = ctx.load.addReading(home.id, kw, at);
+    ctx.load.addReading(home.id, kw, at, b.phaseKw ?? null);
+    await ctx.load.tick(home.id);
+    const result = ctx.load.get(home.id);
     // A meter key learns nothing about the chargers
     res.json(req.user.apiKey ? { ok: true, at: new Date(at).toISOString(), mode: result.status.mode } : result);
   }));
