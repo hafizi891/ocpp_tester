@@ -1,5 +1,7 @@
 # SolGrid: charge point management and load balancing for home EV chargers
 
+Start with the [detailed system guide](docs/SYSTEM_GUIDE.md) for the backend flow, delayed Huawei readings, load calculations, internet outages, dashboard readings and troubleshooting.
+
 One server for every home's chargers. Each charger connects straight to it over OCPP 1.6J (no Pi at the house);
 the team and the owners see and control them from the dashboard and the phone apps.
 
@@ -97,5 +99,9 @@ cd frontend && npm install && BACKEND_URL=http://localhost:3001 npm run dev   # 
 
 ## Known limits
 
+See [Operations dashboard](docs/OPERATIONS_DASHBOARD.md) for fleet counts, charger filtering, incident handling, measured-power graphs and phase meters.
+
+See [Load management](docs/LOAD_MANAGEMENT.md) for accepted-limit tracking, persisted history, reconnect recovery, sharing turns, optional phase limits and validation results.
+
 - **Solar:** there is no separate solar control. A grid meter reading already includes it (more sun, less grid import, more room for the cars).
-- **No internet at the house:** the charger follows its own offline settings and its local card list (kept in sync by the server). The site limit's live share expires after 90 s, so the charger falls back to the safe floor; whether that floor survives a reboot while offline depends on the charger.
+- **No internet at the house:** the charger follows its own offline settings and synchronised local card list. With site sharing enabled and the relevant profiles accepted and supported, the live share expires after three control intervals (90 s by default), leaving the installed fallback. Actual expiry, offline charging and profile survival after a reboot require validation on the charger model.

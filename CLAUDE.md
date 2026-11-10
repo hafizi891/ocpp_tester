@@ -1,3 +1,7 @@
+## Continuing this project
+
+Before continuing work, read [docs/CLAUDE_HANDOFF.md](docs/CLAUDE_HANDOFF.md) for saved progress, overlapping homeowner-app changes, verification history and runtime status.
+
 <!-- antislop:start -->
 ## antislop
 For UI, copy, people, mobile layout, or code comments work, use the antislop plugin (installed in Claude Code): the core `antislop:antislop`, then the skill for the task:
