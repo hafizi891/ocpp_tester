@@ -102,7 +102,9 @@ function Predictive({ p }) {
         to the chargers. Compare its limits with the live ones before relying on it.
       </p>
       <p>{PREDICTIVE_STATE[p.state] || p.state}</p>
-      {p.reasons?.length > 0 && <ul className="load-alerts" aria-label="Predictive check notes">{p.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+      {/* Red only when something keeps it from predicting; otherwise the notes are information */}
+      {p.state === 'PREDICTIVE' ? p.reasons?.map(r => <p key={r} className="hint">{r}.</p>)
+        : p.reasons?.length > 0 && <ul className="load-alerts" aria-label="Predictive check notes">{p.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
       {p.measuredAt && (
         <dl className="facts-grid">
           <div><dt>Meter reading used</dt><dd>{fmtAgo(p.measuredAt)}</dd></div>
