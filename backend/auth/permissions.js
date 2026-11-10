@@ -20,7 +20,7 @@ const ALL_HOMES = new Set(['superadmin', 'staff', 'viewer']);
 
 const VIEW = [
   'homes.view', 'chargers.view', 'sessions.view', 'cards.view', 'profiles.view', 'load.view',
-  'ocpp.log', 'audit.view',
+  'ocpp.log', 'audit.view', 'operations.view',
 ];
 
 const PERMISSIONS = {
@@ -29,12 +29,12 @@ const PERMISSIONS = {
     ...VIEW,
     'homes.manage', 'homes.join_code', 'chargers.manage', 'chargers.control',
     'cards.manage', 'profiles.manage', 'profiles.apply', 'load.manage', 'load.reading',
-    'users.manage_homeowners', 'users.manage_technicians',
+    'users.manage_homeowners', 'users.manage_technicians', 'alerts.manage',
     'charge.own',
   ],
   technician: [
     ...VIEW,
-    'chargers.control', 'chargers.maintain', 'sessions.fix',
+    'chargers.control', 'chargers.maintain', 'sessions.fix', 'alerts.manage',
     'profiles.manage', 'profiles.apply',
     'homes.join_code',   // hands the code to the homeowner at installation
     'charge.own',

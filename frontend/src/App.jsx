@@ -9,6 +9,7 @@ import Users from './pages/Users';
 import Setup from './pages/Setup';
 import Activity from './pages/Activity';
 import { can, isHomeowner, managesUsers } from './perm';
+import Operations from './pages/Operations';
 
 function SignIn({ onSignedIn }) {
   const [username, setUsername] = useState('');
@@ -61,7 +62,12 @@ function Shell({ session, onSignOut, liveState, children }) {
   const user = session.user;
   const staff = !isHomeowner(user);
   const links = [
-    { href: '#/', label: staff ? 'Fleet' : 'My home', icon: 'fleet', on: !parts[0] || parts[0] === 'homes' || parts[0] === 'chargers' },
+    ...(can(user, 'operations.view') ? [
+      { href: '#/', label: 'Overview', icon: 'fleet', on: !parts[0] },
+      { href: '#/chargers', label: 'Chargers', icon: 'setup', on: parts[0] === 'chargers' },
+      { href: '#/alerts', label: 'Alerts', icon: 'activity', on: parts[0] === 'alerts' },
+      { href: '#/homes', label: 'Homes', icon: 'fleet', on: parts[0] === 'homes' },
+    ] : [{ href: '#/', label: staff ? 'Fleet' : 'My home', icon: 'fleet', on: !parts[0] || parts[0] === 'homes' || parts[0] === 'chargers' }]),
     ...(managesUsers(user) ? [{ href: '#/users', label: 'Users', icon: 'users', on: parts[0] === 'users' }] : []),
     ...(can(user, 'audit.view') ? [{ href: '#/activity', label: 'Activity', icon: 'activity', on: parts[0] === 'activity' }] : []),
     ...(can(user, 'setup.manage') ? [{ href: '#/setup', label: 'Setup', icon: 'setup', on: parts[0] === 'setup' }] : []),
@@ -104,6 +110,9 @@ function Page({ section, id, tab, user }) {
   if (section === 'users' && managesUsers(user)) return <Users user={user} />;
   if (section === 'setup' && can(user, 'setup.manage')) return <Setup user={user} />;
   if (section === 'activity' && can(user, 'audit.view')) return <Activity />;
+  if (can(user, 'operations.view') && !section) return <Operations user={user} />;
+  if (can(user, 'operations.view') && section === 'chargers') return <Operations user={user} view="chargers" />;
+  if (can(user, 'operations.view') && section === 'alerts') return <Operations user={user} view="alerts" />;
   return <Fleet user={user} />;
 }
 

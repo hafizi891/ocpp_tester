@@ -21,7 +21,7 @@ function Summary({ homes, attention }) {
   return (
     <dl className="kpis">
       {/* Needs attention first: it is the figure staff act on */}
-      <div className={`kpi${attention ? ' kpi-alert' : ''}`}><dt>Needs attention</dt><dd className="kpi-value">{attention}</dd></div>
+      <div className={`kpi${attention ? ' kpi-alert' : ''}`}><dt>Homes needing attention</dt><dd className="kpi-value">{attention}</dd></div>
       <div className="kpi"><dt>Chargers online</dt><dd className="kpi-value">{online}<span className="kpi-of"> / {chargers.length}</span></dd></div>
       <div className="kpi kpi-grid"><dt>Charging now</dt><dd className="kpi-value">{charging.length}</dd><dd className="kpi-sub">{fmtKw(kw)} kW total</dd></div>
       <div className="kpi"><dt>Homes</dt><dd className="kpi-value">{homes.length}</dd></div>
@@ -124,7 +124,7 @@ export default function Fleet({ user }) {
     <div className="stack-lg">
       <div className="page-head">
         <div>
-          <h1>{user.role === 'driver' ? 'My homes' : 'Fleet'}</h1>
+          <h1>{user.role === 'driver' ? 'My homes' : 'Homes'}</h1>
           {total > 0 && <p className="quiet">{total} home{total === 1 ? '' : 's'}{user.role !== 'driver' && `, ${attention.length} need${attention.length === 1 ? 's' : ''} attention`}</p>}
         </div>
         <div className="page-tools">
