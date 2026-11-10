@@ -53,7 +53,7 @@ Settings are available in the Site limit tab. Phase wiring controls appear for o
 
 ## Phase readings
 
-**Meter direction.** Huawei power sensors count power fed into the grid as positive, so by default SolGrid takes grid import as the negative of api_solar's `active_power_w` (load setting `meterExportPositive`, "Positive meter power means" on the Site limit page). The meter's counters cannot confirm it: api_solar names them by the opposite assumption. Check once at night, with no solar: grid import must be positive. Every home linked to a station is read every minute, with the site limit on or off; with it off the reading is only shown.
+**Meter direction.** Huawei power sensors count power fed into the grid as positive, so by default SolGrid takes grid import as the negative of api_solar's `active_power_w` (load setting `meterExportPositive`, default on; settable through the API for a meter that counts import as positive). The meter's counters cannot confirm it: api_solar names them by the opposite assumption. The Site limit page shows the meter's own value and Import/Export for the total and each phase. Every home linked to a station is read every minute, with the site limit on or off; with it off the reading is only shown.
 
 The api_solar integration passes L1/L2/L3 grid power (its `phases.a/b/c.active_power_w`) along with the total, but only when the three add up to the total within 0.3 kW. Otherwise the reading is total-only, and the Smart meter line on the Site limit page says "no usable phase readings". A gateway can also supply phase readings:
 
