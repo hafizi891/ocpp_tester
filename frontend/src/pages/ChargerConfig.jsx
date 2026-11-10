@@ -28,7 +28,7 @@ const GROUPS = [
       ['AutoChargePrefix', 'AutoCharge ID prefix', 'Added in front of the car\'s ID, e.g. VID:.'],
       ['ISO15118Enabled', 'ISO 15118 (Plug & Charge)', 'Needs a car and a certificate setup that support it.'],
       ['AuthorizeRemoteTxRequests', 'Check cards for remote starts', 'Off: a start from the app or dashboard needs no card check.'],
-      ['StopTransactionOnInvalidId', 'Stop when a card turns out invalid', ''],
+      ['StopTransactionOnInvalidId', 'Stop when a card turns out invalid', 'The server rejects a card after charging has already started: On stops the session.'],
     ],
   },
   {
@@ -41,6 +41,50 @@ const GROUPS = [
     ],
   },
 ];
+
+// The other OCPP 1.6 keys (and its security extension), for the "All settings" list. Keys the OCPP
+// standard does not define are the maker's own: their meaning is not guessed here.
+const STANDARD = {
+  AuthorizationKey: ['Charger password', 'The password the charger uses to connect to SolGrid. It can be changed, never read back.'],
+  BlinkRepeat: ['Light blinks', 'How many times the light blinks when the charger is asked to blink.'],
+  ChargeProfileMaxStackLevel: ['Highest limit level', 'How many levels of charging limits the charger can stack.'],
+  ChargingScheduleAllowedChargingRateUnit: ['Limit units', 'Whether limits can be set in amps (Current), watts (Power), or both.'],
+  ChargingScheduleMaxPeriods: ['Steps per schedule', 'The most time steps one charging schedule can have.'],
+  ClockAlignedDataInterval: ['Clock-aligned meter reading (seconds)', 'Sends a meter reading at fixed clock times, e.g. 900 for every quarter hour. 0 turns it off.'],
+  ConnectionTimeOut: ['Time to plug in (seconds)', 'After a card is accepted, how long the driver has to plug in before the start is cancelled.'],
+  ConnectorPhaseRotation: ['Phase wiring', 'How each connector\'s phases are wired to the supply, e.g. RST. Set by the installer.'],
+  ConnectorPhaseRotationMaxLength: ['Phase wiring list size', 'How many connectors the phase wiring setting can describe.'],
+  ConnectorSwitch3to1PhaseSupported: ['Can switch 3 to 1 phase', 'Whether the charger can move a session from three phases to one.'],
+  CpoName: ['Operator name', 'The operator name used in the charger\'s security certificate.'],
+  GetConfigurationMaxKeys: ['Settings per request', 'The most settings the charger returns in one request.'],
+  LightIntensity: ['Light brightness (%)', 'How bright the charger\'s lights are.'],
+  LocalAuthListEnabled: ['Card list on the charger', 'Whether the charger uses the card list SolGrid stores on it.'],
+  LocalAuthListMaxLength: ['Card list size', 'The most cards the charger\'s list can hold.'],
+  MaxChargingProfilesInstalled: ['Limits stored at once', 'The most charging limits the charger can keep at the same time.'],
+  MaxEnergyOnInvalidId: ['Energy after a card turns invalid (Wh)', 'How much more the charger may deliver once a card is rejected mid-session.'],
+  MeterValuesAlignedData: ['Clock-aligned meter values', 'Which values are sent at the clock-aligned times above.'],
+  MeterValuesAlignedDataMaxLength: ['Clock-aligned list size', 'How many values that list can hold.'],
+  MeterValuesSampledDataMaxLength: ['Meter values list size', 'How many values the meter values list can hold.'],
+  MinimumStatusDuration: ['Status settle time (seconds)', 'How long a new status must last before the charger reports it. Stops flickering states.'],
+  NumberOfConnectors: ['Connectors', 'How many cables or sockets the charger has.'],
+  ReserveConnectorZeroSupported: ['Can reserve the whole charger', 'Whether a reservation can hold the whole charger rather than one connector.'],
+  ResetRetries: ['Reset retries', 'How many times the charger tries again when a restart fails.'],
+  SecurityProfile: ['Security level', '0: no password. 1: password. 2: password over an encrypted connection. 3: certificate. Raising it without the matching setup cuts the connection.'],
+  SendLocalListMaxLength: ['Cards per list update', 'The most cards SolGrid can send to the charger in one update.'],
+  StopTransactionOnEVSideDisconnect: ['Unplugging at the car ends the session', 'Off: pulling the cable out at the car only pauses the session.'],
+  StopTxnAlignedData: ['Clock-aligned values in the session record', 'Which clock-aligned values go into the record of a finished session.'],
+  StopTxnAlignedDataMaxLength: ['Session record list size (aligned)', 'How many values that list can hold.'],
+  StopTxnSampledData: ['Sampled values in the session record', 'Which sampled values go into the record of a finished session.'],
+  StopTxnSampledDataMaxLength: ['Session record list size (sampled)', 'How many values that list can hold.'],
+  SupportedFeatureProfiles: ['OCPP features', 'The groups of OCPP functions this charger supports, e.g. SmartCharging.'],
+  SupportedFeatureProfilesMaxLength: ['OCPP features list size', 'How many feature groups that list can hold.'],
+  SupportedFileTransferProtocols: ['File transfer methods', 'How the charger can download firmware and upload logs, e.g. FTP or HTTPS.'],
+  TransactionMessageAttempts: ['Session message attempts', 'How many times the charger tries to deliver a session message before giving up.'],
+  TransactionMessageRetryInterval: ['Session message retry wait (seconds)', 'How long the charger waits between those attempts; the wait grows each time.'],
+  UnlockConnectorOnEVSideDisconnect: ['Release the cable when unplugged at the car', 'Unlocks the cable at the charger once it is pulled out at the car.'],
+};
+const MAKER_HINT = 'The charger maker\'s own setting, not defined by OCPP. Check the charger manual before changing it.';
+const KNOWN = { ...STANDARD, ...Object.fromEntries(GROUPS.flatMap(g => g.keys.map(([k, label, hint]) => [k, [label, hint]]))) };
 
 const isBool = v => v === 'true' || v === 'false';
 
@@ -117,7 +161,8 @@ export default function ChargerConfig({ c, home, canEdit }) {
         <details className="panel-sub">
           <summary className="config-summary">All settings ({Object.keys(keys).length})</summary>
           {Object.values(keys).sort((a, b) => a.key.localeCompare(b.key)).map(x => (
-            <Row key={x.key} k={x.key} label={x.key} hint="" current={x} onSave={save} busy={busy} canEdit={canEdit} />
+            <Row key={x.key} k={x.key} label={KNOWN[x.key]?.[0] || x.key} hint={KNOWN[x.key] ? KNOWN[x.key][1] : MAKER_HINT}
+              current={x} onSave={save} busy={busy} canEdit={canEdit} />
           ))}
         </details>
       )}
