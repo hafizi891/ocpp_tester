@@ -19,7 +19,7 @@ const { hashPassword, newPassword, randomToken, sha256 } = require('../auth/cryp
 const apiKeys    = require('../db/apiKeys');
 const { API_KEY_PREFIX } = require('../auth/sessions');
 const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson, seesAllHomes } = require('../auth/access');
-const { wrap, intParam, optionalString, httpError } = require('./util');
+const { wrap, intParam, optionalString, httpError, sendCsv } = require('./util');
 
 const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx'];
 
@@ -287,7 +287,9 @@ module.exports = function homeRoutes(ctx) {
 
   r.get('/chargers/:chargerId/messages', requirePermission('ocpp.log'), wrap(async (req, res) => {
     const c = loadCharger(req);
-    res.json(await ocppDb.listMessages([c.id], Number(req.query.limit) || 80));
+    const rows = await ocppDb.listMessages([c.id], Number(req.query.limit) || 80);
+    if (req.query.format === 'csv') return sendCsv(res, `messages-${c.id}`, rows);
+    res.json(rows);
   }));
 
   // ------------------------------------------------------------- sessions and energy
@@ -309,7 +311,9 @@ module.exports = function homeRoutes(ctx) {
     // Show the driver's name where the card belongs to an account
     const names = new Map();
     for (const h of new Set(rows.map(s => s.homeId))) names.set(h, await users.namesByTag(h));
-    res.json(rows.map(s => ({ ...s, user: names.get(s.homeId)?.get(s.idTag) || s.idTag })));
+    const out = rows.map(s => ({ ...s, user: names.get(s.homeId)?.get(s.idTag) || s.idTag }));
+    if (req.query.format === 'csv') return sendCsv(res, 'sessions', out);
+    res.json(out);
   }));
 
   r.post('/sessions/:id/force-close', requirePermission('sessions.fix'), wrap(async (req, res) => {
@@ -458,7 +462,15 @@ module.exports = function homeRoutes(ctx) {
 
   r.get('/homes/:homeId/load/history', requirePermission('load.view'), wrap(async (req, res) => {
     const home = await loadHome(req);
-    res.json(await require('../db/load').history(home.id, req.query.limit));
+    const rows = await require('../db/load').history(home.id, req.query.limit);
+    if (req.query.format !== 'csv') return res.json(rows);
+    // One line per charger per control round: the proof of what the controller saw and sent
+    sendCsv(res, `load-history-${home.id}`, rows.flatMap(({ at, status: st }) => (st.chargers?.length ? st.chargers : [{}]).map(c => ({
+      at, mode: st.mode, buildingKw: st.buildingKw, cushionKw: st.cushionKw, spareKw: st.spareKw, reserveKw: st.reserveKw, carsKw: st.carsKw, floorKw: st.floorKw,
+      charger: c.id, requestedKw: c.requestedKw, limitKw: c.limitKw, nowKw: c.nowKw, charging: c.charging, paused: c.paused,
+      predictiveState: st.predictive?.state, predictiveKw: st.predictive?.chargers?.find(p => p.id === c.id)?.kw,
+      alerts: (st.alerts || []).map(a => a.message).join('; '),
+    }))));
   }));
 
   // Stations in api_solar, to link a home to its FusionSolar station (smart meter), or make a home from one

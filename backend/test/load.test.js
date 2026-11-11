@@ -248,3 +248,33 @@ test('end to end: floor, fallback, then the share from a meter reading, and off 
     await srv.stop();
   }
 });
+
+test('csv export: load history, sessions and OCPP messages download as CSV', async () => {
+  const srv = await startServer({ LOAD_CONTROL_S: '1' });
+  try {
+    const admin = await srv.login('boss', 'boss-password-123');
+    const home = (await srv.api('POST', '/api/homes', { name: 'Csv home' }, admin)).data;
+    const pw = (await srv.api('POST', '/api/chargers', { id: 'CSV1', homeId: home.id, maxKw: 22 }, admin)).data.password;
+    const sim = new SimCharger({ url: srv.ocppUrl, id: 'CSV1', password: pw, idTag: 'TAG-C' });
+    await sim.connect();
+    await sim.startSession();
+    await sim.meter(0, 7000);
+    await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, fallbackKw: 6, minCushionKw: 2 }, admin);
+    await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 14 }, admin);
+    const csv = async path => {
+      const r = await fetch(`${srv.base}${path}`, { headers: { Authorization: `Bearer ${admin}` } });
+      assert.equal(r.status, 200, path);
+      assert.match(r.headers.get('content-type'), /text\/csv/);
+      return (await r.text()).trim().split('\r\n');
+    };
+    const hist = await csv(`/api/homes/${home.id}/load/history?format=csv`);
+    assert.match(hist[0], /^at,mode,buildingKw,cushionKw,spareKw,.*,charger,requestedKw,limitKw,/);
+    assert.ok(hist.some(l => /,active,7,2,11,/.test(l)), hist.join('\n'));   // 14 kW meter - 7 kW car = 7 kW building
+    const sess = await csv('/api/sessions?format=csv');
+    assert.match(sess[0], /^id,homeId,chargerId,/);
+    assert.ok(sess[1].includes('CSV1,'));
+    const msgs = await csv('/api/chargers/CSV1/messages?format=csv&limit=50');
+    assert.match(msgs[0], /^id,ts,chargePointId,direction,action,payload$/);
+    assert.ok(msgs.some(l => l.includes('MeterValues')));
+  } finally { await srv.stop(); }
+});

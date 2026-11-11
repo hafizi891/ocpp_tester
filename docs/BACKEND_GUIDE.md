@@ -426,16 +426,16 @@ already installed).
 | `GET /chargers`, `GET /chargers/:id` | |
 | `POST /chargers`, `PATCH /chargers/:id`, `DELETE /chargers/:id`, `POST /chargers/:id/password` | chargers.manage |
 | `POST /chargers/:id/commands` (raw OCPP call) | chargers.maintain |
-| `GET /chargers/:id/commands`, `GET /chargers/:id/messages` | ocpp.log |
+| `GET /chargers/:id/commands`, `GET /chargers/:id/messages` | ocpp.log; messages also as CSV with `?format=csv` |
 | `GET /pending-chargers`, `POST /pending-chargers/:id/approve`, `.../reject` | chargers.manage |
-| `GET /sessions` | |
+| `GET /sessions` | also as CSV with `?format=csv` |
 | `POST /sessions/:id/force-close` | sessions.fix |
 | `GET /homes/:id/id-tags` | cards.view |
 | `PUT`, `DELETE /homes/:id/id-tags/:tag` | cards.manage |
 | `GET /homes/:id/car-profiles` | profiles.view |
 | `POST`, `PUT`, `DELETE /homes/:id/car-profiles/:pid` | profiles.manage |
 | `POST /homes/:id/car-profiles/:pid/apply` | profiles.apply |
-| `GET /homes/:id/load`, `GET /homes/:id/load/history` | load.view |
+| `GET /homes/:id/load`, `GET /homes/:id/load/history` | load.view; history as CSV with `?format=csv`, one row per charger per round (see TEST_PLAN.md) |
 | `POST /homes/:id/load`, `GET`, `POST`, `DELETE /homes/:id/load/keys...`, `GET /api-solar/stations` | load.manage |
 | `POST /homes/:id/load/reading` | load.reading (staff or a meter key) |
 

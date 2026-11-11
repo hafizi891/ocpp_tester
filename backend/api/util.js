@@ -35,3 +35,17 @@ const optionalString = (value, max, name) => {
 };
 
 module.exports = { wrap, errorHandler, intParam, optionalString, httpError };
+
+// Rows as a CSV download (Excel opens it): header from the first row's keys, RFC 4180 quoting
+function sendCsv(res, name, rows) {
+  const cell = v => {
+    if (v == null) return '';
+    const s = typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v instanceof Date ? v.toISOString() : String(v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const keys = rows.length ? Object.keys(rows[0]) : [];
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}.csv"` });
+  res.send([keys.join(','), ...rows.map(r => keys.map(k => cell(r[k])).join(','))].join('\r\n') + '\r\n');
+}
+
+module.exports.sendCsv = sendCsv;
