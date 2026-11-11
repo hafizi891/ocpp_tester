@@ -1,0 +1,494 @@
+# SolGrid backend guide
+
+How the SolGrid server is built and how to work on it. For developers who maintain or extend
+the backend. Read [WEB_APP_GUIDE.md](WEB_APP_GUIDE.md) for what the pages do,
+[LOAD_MANAGEMENT.md](LOAD_MANAGEMENT.md) and [SYSTEM_GUIDE.md](SYSTEM_GUIDE.md) for the site limit in
+depth, and [CHARGING_GOALS.md](CHARGING_GOALS.md) for goals, tariffs and push.
+
+## At a glance
+
+One Node.js 22 process does everything: it is the OCPP 1.6J central system the chargers connect
+to, the HTTP API, the live update channel, and the web server for the built dashboard. State that
+must survive a restart lives in PostgreSQL 16. There is no message queue, no second service, no
+background job runner: workers are timers inside the same process.
+
+| Piece | What it is |
+|---|---|
+| HTTP API | Express, under `/api`, JSON only, 64 kB request limit |
+| Chargers | WebSocket server at `/ocpp/<charger id>`, OCPP 1.6J, HTTP Basic Auth |
+| Live updates | Socket.IO at `/socket.io`, rooms per home and per charger |
+| Dashboard | The built React app in `frontend/dist`, served as static files |
+| Database | PostgreSQL through `pg`, migrations applied at start-up |
+| Smart meters | Polled from the company's api_solar service (Huawei FusionSolar data) |
+| Email | SMTP through nodemailer, off until `SMTP_HOST` is set |
+| Push | Firebase Cloud Messaging, off until a service account file is set |
+
+Dependencies are deliberately few: `express`, `ws`, `socket.io`, `pg`, `nodemailer`, `dotenv`.
+
+## Architecture
+
+```mermaid
+%% Figure 1. The backend and what talks to it
+flowchart TB
+  BR[Dashboard in a browser]
+  APP[Homeowner app]
+  CH[EV chargers<br/>OCPP 1.6J]
+  SOL[api_solar<br/>smart meter readings]
+  subgraph node [SolGrid process, one Node.js service]
+    direction TB
+    API[HTTP API<br/>api/*.js]
+    LIVE[Live updates<br/>live.js]
+    CMD[Site commands<br/>sites/commands.js]
+    HUB[OCPP hub<br/>ocpp/hub.js]
+    PEND[Pending chargers<br/>ocpp/pending.js]
+    FEED[api_solar poller<br/>ocpp/apiSolar.js]
+    LM[Load manager<br/>ocpp/loadManager.js]
+    PRED[Predictive check<br/>ocpp/predictive.js]
+    OPS[Operations<br/>operations.js]
+    GOALS[Charging goals<br/>ocpp/goals.js]
+    CARDS[Card sync<br/>ocpp/cardSync.js]
+    PUSH[Push delivery<br/>push.js]
+  end
+  DB[(PostgreSQL<br/>every module reads and writes it)]
+  FCM[Firebase push]
+  SMTP[Mail server]
+  BR -->|/api| API
+  APP -->|/api| API
+  BR <-->|Socket.IO| LIVE
+  API --> CMD --> HUB
+  CH <-->|WebSocket /ocpp/id| HUB
+  CH -.->|unknown ID| PEND
+  SOL --> FEED --> LM
+  HUB -->|power samples| LM
+  LM -->|SetChargingProfile| HUB
+  LM --> PRED
+  HUB -->|events| LIVE
+  HUB -->|events| OPS
+  HUB -->|events| GOALS
+  GOALS -->|start, stop| HUB
+  CARDS -->|SendLocalList| HUB
+  API -->|email| SMTP
+  PUSH --> FCM
+  node --- DB
+```
+
+Everything in the process shares one `ctx` object (`server.js`): the hub, load manager, meter
+feed, operations, card sync, pending chargers, push, the logger and the public OCPP URL. Each
+API file is a function that takes `ctx` and returns an Express router.
+
+## Start-up
+
+`server.js` does these in order; a failure in any of them stops the process with the error:
+
+1. Load `.env` and build `config` (`config.js`). Unknown or empty values fall back to defaults.
+2. Apply any new migration in `db/migrations` (`db/migrate.js`, table `schema_migrations`).
+3. Make the first super admin if no super admin exists (`BOOTSTRAP_ADMIN`, password from
+   `BOOTSTRAP_ADMIN_PASSWORD` or generated and logged once).
+4. Create the OCPP hub and load every charger from the database (`hub.init()`).
+5. Attach the homeowner inbox to hub events; start the load manager (restores its runtime state),
+   card sync, pending chargers, the api_solar poller, operations, charging goals and push.
+6. Build the Express app: security headers, JSON body parsing, `no-store` on `/api`, then the
+   routers (see [HTTP API](#http-api)), then the static dashboard with a fallback to `index.html`.
+7. Create one HTTP server. Socket.IO attaches to it; the OCPP WebSocket server handles the
+   `upgrade` event for `/ocpp/...` paths after authenticating the charger.
+8. Start the timers: hub heartbeat check every 30 s, and an hourly prune of old OCPP messages,
+   expired sessions, email codes, audit rows and pending chargers.
+9. Listen on `HOST:PORT`. On SIGTERM or SIGINT, shut down in reverse: stop the timers, close the
+   HTTP server, let the load manager finish its round and save, close the hub, then the pool.
+
+## Folder map
+
+| Path | Responsibility |
+|---|---|
+| `server.js` | Wiring: start-up, middleware order, upgrade routing, timers, shutdown |
+| `config.js` | Every setting, read once from the environment |
+| `api/auth.js` | Sign in and out, `/me`, the homeowner's own card, the legacy `/pass` reply for old apps |
+| `api/account.js` | Public account routes: homeowner sign-up with a join code, email verification, password reset |
+| `api/homes.js` | Homes, chargers, sessions, energy, cards, car profiles, site limit, meter keys, pending chargers, api_solar station search |
+| `api/sites.js` | `POST /sites/:serial/commands`: the site command bus used by the apps and the charger page |
+| `api/homeowner.js` | Charging plans (windows), inbox, notification preferences |
+| `api/operations.js` | Fleet overview, power history, alert acknowledge and assign |
+| `api/chargingGoals.js` | Charging goals, tariff, push device registration |
+| `api/admin.js` | Users, roles, audit log, Setup page, test email |
+| `api/util.js` | `wrap` for async handlers, the error handler, parameter checks |
+| `auth/permissions.js` | Roles and the permission each one has; `can(user, permission)` |
+| `auth/access.js` | Home scope: which homes a user sees; `requireUser`, `requirePermission`, `requirePerson` |
+| `auth/sessions.js` | Login tokens, random, stored as SHA-256, valid `SESSION_HOURS` |
+| `auth/crypto.js` | Password hashing (scrypt), `httpError`, client IP behind the proxy |
+| `auth/rateLimit.js` | Per-IP limits on the public account routes, in memory |
+| `ocpp/hub.js` | The OCPP central system: connections, messages, sessions, command queue, events |
+| `ocpp/pending.js` | Unknown chargers held until staff approve them |
+| `ocpp/meter.js` | Reads MeterValues: power, energy register, per-phase voltage and current |
+| `ocpp/profiles.js` | Builds OCPP charging profiles: car profiles, session limits, minimum current, phase rules |
+| `ocpp/limits.js` | Sends a limit both as the default for later sessions and to the session running now |
+| `ocpp/schedules.js` | Charging windows (always, daily, weekly, once) as OCPP schedule periods |
+| `ocpp/planService.js` | Applies a car profile or plan to a charger and records it |
+| `ocpp/loadManager.js` | The site limit controller, one per home |
+| `ocpp/predictive.js` | The predictive check, shadow mode, never sends anything |
+| `ocpp/apiSolar.js` | Reads smart meters and meter history from api_solar |
+| `ocpp/cardSync.js` | Keeps each charger's local card list equal to the home's list |
+| `ocpp/goals.js`, `ocpp/tariffs.js` | Charging goals worker; tariff capture and per-reading pricing |
+| `operations.js` | Every 30 s: alert conditions, charger power samples for the graphs |
+| `live.js` | Socket.IO sign-in and rooms; forwards hub events to the right viewers |
+| `mail.js` | SMTP sending and the email texts |
+| `push.js` | Firebase sign-in and the push delivery worker |
+| `sites/commands.js` | The named commands (`ocpp.start`, `cpms.tag_save`, `driver.stop`, ...) with their permissions |
+| `db/*.js` | One module per table group; all SQL lives here |
+| `db/migrations/*.sql` | Schema, numbered, applied once each |
+| `scripts/user.js` | Shell tool: add a user, reset a password, list users |
+| `tools/` | Charger simulator, browser checks, screenshot script; not shipped in the image |
+| `test/` | `node --test` suites; each starts a real server on a throwaway database |
+| `solar.js` | Not used by anything since solar control was removed; safe to delete |
+
+## The OCPP side
+
+### Connecting
+
+A charger opens `wss://<server>/ocpp/<its id>` with HTTP Basic Auth: username = its ID, password
+= the one stored for it (hashed in `chargers`). `hub.authenticate` checks both before the
+WebSocket upgrade. Three outcomes:
+
+- **Known ID, right password:** the socket is attached to the charger's state (`hub.attach`).
+  Only one socket per charger; a new connection replaces the old one.
+- **Unknown ID:** the charger is admitted on hold (`pending.admit`). Its BootNotification is
+  answered `Pending`, so it stays connected but does not operate, and what it reports (vendor,
+  model, serial, address) is stored in `pending_chargers` for the Homes page. The first password
+  it sent is kept hashed and becomes its password on approval. A later connection with a
+  different password flags the ID and blocks approval.
+- **Wrong password or rejected ID:** refused with 401 or 404; the attempt is logged with the
+  client IP.
+
+Limits that protect the server: 64 kB per OCPP message, at most 100 held sockets and 200 waiting
+IDs (10 and 5 per IP), and nginx rate-limits `/ocpp/` to 30 connections a minute per address.
+
+### Messages the hub handles
+
+| From the charger | What the hub does |
+|---|---|
+| BootNotification | Stores vendor, model, firmware; answers Accepted with the heartbeat interval; emits `boot` (the load manager re-sends the floor) |
+| Heartbeat, StatusNotification | Updates last-seen and connector status; emits `charger` |
+| Authorize | Resolves the card: the home's card list, a homeowner's own card, or any card when the home has "any card can start charging"; database trouble answers Accepted so charging at home never blocks |
+| StartTransaction | Creates the session row, captures the home's tariff, records a 0 kW power sample, emits `session` |
+| MeterValues | Updates the charger's live meter and the session's energy and cost; emits `power` (timestamped) for the load manager |
+| StopTransaction | Closes the session with its energy and cost; records an idle 0 kW sample; emits `session` |
+| DataTransfer, DiagnosticsStatusNotification, FirmwareStatusNotification | Logged; answered as accepted or ignored as OCPP allows |
+
+Every message in both directions is stored in `ocpp_messages` for `MSG_RETENTION_DAYS` (14) and
+shown on the charger page.
+
+### Sending commands
+
+Outbound calls go one at a time per charger, as OCPP requires: the next CALL waits for the
+previous answer or its timeout (`COMMAND_REPLY_TIMEOUT_S`, 20 s). Two entry points:
+
+- `hub.request(chargerId, action, payload)` waits for the reply and resolves with it. Used by
+  everything that needs the answer: the load manager, site commands, charging goals.
+- `hub.send(...)` queues the call and returns at once; the reply arrives as a `command` event.
+
+Each call is a row in `ocpp_commands` (requested by whom, sent, answered, result). A command that
+cannot be sent because the charger is offline stays pending for `CMD_PENDING_TTL_S` (5 min) and is
+then dropped. The hub emits `charger`, `session`, `command`, `message`, `boot` and `power`; every
+payload carries the home ID, so `live.js` can send it only to that home's viewers.
+
+### A charging session, end to end
+
+```mermaid
+%% Figure 2. One session, from card tap to the dashboard
+sequenceDiagram
+    participant C as Charger
+    participant H as OCPP hub
+    participant DB as PostgreSQL
+    participant LM as Load manager
+    participant L as Live updates
+    participant B as Browser
+
+    C->>H: Authorize (card)
+    H->>DB: card list, homeowner cards, home setting
+    H-->>C: Accepted
+    C->>H: StartTransaction
+    H->>DB: insert session, capture tariff
+    H->>LM: power sample 0 kW
+    H->>L: session event
+    L->>B: session (home room)
+    loop every MeterValueSampleInterval
+        C->>H: MeterValues (power, energy)
+        H->>DB: update session energy and cost
+        H->>LM: power sample (timestamped)
+        H->>L: charger event
+        L->>B: charger
+    end
+    Note over LM: every LOAD_CONTROL_S, if the home has a site limit
+    LM->>H: SetChargingProfile (expiring limit)
+    H->>C: SetChargingProfile
+    C-->>H: Accepted
+    C->>H: StopTransaction
+    H->>DB: close session, final cost
+    H->>LM: idle sample 0 kW
+    H->>L: session event
+    L->>B: session
+```
+
+## Background workers
+
+All run inside the process on timers; none needs the API to be busy.
+
+| Worker | Where | Every | Does |
+|---|---|---|---|
+| Heartbeat check | `hub.heartbeat` | 30 s | Marks a charger offline when it has been silent longer than its heartbeat interval allows |
+| Load manager | `ocpp/loadManager.js` | `LOAD_CONTROL_S` (30 s), and on each new meter reading | One control round per home with the site limit on: floor, budget, share, send limits, save history; then the predictive check |
+| api_solar poller | `ocpp/apiSolar.js` | `API_SOLAR_POLL_S` (60 s) | Reads every linked home's meter; hourly, 14 days of history |
+| Operations | `operations.js` | 30 s | Alert conditions (offline, fault, stale power, limit not followed, meter missing) and a power sample per charger |
+| Card sync | `ocpp/cardSync.js` | `CARD_SYNC_DELAY_S` (30 s) after a change | Sends the home's card list to its chargers (SendLocalList) |
+| Charging goals | `ocpp/goals.js` | 2 s, and on session events | Starts and stops sessions for goals |
+| Push delivery | `push.js` | 5 s | Sends new inbox messages to registered phones, when configured |
+| Prune | `server.js` | 1 h | Deletes old OCPP messages, expired login sessions and email codes, old audit rows, stale pending chargers; the load manager and operations prune their own tables |
+
+Workers that write shared rows take a PostgreSQL advisory lock first (operations, goals, push),
+so a second server process against the same database would not double-act. Nothing else is
+designed for more than one process: rate limits, pending sockets and live rooms are in memory.
+
+## HTTP API
+
+### Authentication and middleware order
+
+`POST /api/login` with a username and password returns a token; the browser and the app send it
+as `Authorization: Bearer <token>`. Tokens are random, stored hashed in `auth_sessions`, expire
+after `SESSION_HOURS` (12), and survive a restart. Meter keys (API keys with scope `meter`) use
+the same header and can only post their home's meter reading.
+
+On `/api`, in order: security headers, JSON body (64 kB), `Cache-Control: no-store`, the public
+routes (`auth`, `account`), then `requireUser` for everything else, a guard that confines meter
+keys to the reading route, the remaining routers, a JSON 404, and the error handler, which turns
+`httpError(status, message)` into `{ "error": message }` and anything else into a logged 500.
+
+Every route checks a permission (`requirePermission`) and a home scope (`assertHome`,
+`homeScope`): super admins, staff and viewers see every home; technicians and homeowners only the
+homes linked to their account (`user_homes`). `requirePerson` keeps API keys out of routes meant
+for people.
+
+### Routes
+
+The permission is the one a role needs; `*` means super admin only; blank means any signed-in
+user with access to the home.
+
+**Sign in and account** (`api/auth.js`, `api/account.js`): `POST /login`, `POST /logout`, `GET /me`,
+`POST /me/card`, `POST /me/password`, `POST /signup` and `/signup/verify`, `/signup/resend` (join
+code and email code), `POST /password/forgot` and `/password/reset`, `POST /pass` (kept for apps
+already installed).
+
+**Homes and chargers** (`api/homes.js`):
+
+| Route | Permission |
+|---|---|
+| `GET /fleet`, `GET /homes`, `GET /homes/:id`, `GET /homes/:id/stats`, `GET /homes/:id/energy` | |
+| `POST /homes`, `PATCH /homes/:id`, `POST /homes/:id/join-code` | homes.manage |
+| `DELETE /homes/:id` | homes.delete |
+| `GET /homes/:id/join-code` | homes.join_code |
+| `GET /chargers`, `GET /chargers/:id` | |
+| `POST /chargers`, `PATCH /chargers/:id`, `DELETE /chargers/:id`, `POST /chargers/:id/password` | chargers.manage |
+| `POST /chargers/:id/commands` (raw OCPP call) | chargers.maintain |
+| `GET /chargers/:id/commands`, `GET /chargers/:id/messages` | ocpp.log |
+| `GET /pending-chargers`, `POST /pending-chargers/:id/approve`, `.../reject` | chargers.manage |
+| `GET /sessions` | |
+| `POST /sessions/:id/force-close` | sessions.fix |
+| `GET /homes/:id/id-tags` | cards.view |
+| `PUT`, `DELETE /homes/:id/id-tags/:tag` | cards.manage |
+| `GET /homes/:id/car-profiles` | profiles.view |
+| `POST`, `PUT`, `DELETE /homes/:id/car-profiles/:pid` | profiles.manage |
+| `POST /homes/:id/car-profiles/:pid/apply` | profiles.apply |
+| `GET /homes/:id/load`, `GET /homes/:id/load/history` | load.view |
+| `POST /homes/:id/load`, `GET`, `POST`, `DELETE /homes/:id/load/keys...`, `GET /api-solar/stations` | load.manage |
+| `POST /homes/:id/load/reading` | load.reading (staff or a meter key) |
+
+**Site commands** (`api/sites.js`): `GET /sites` and `POST /sites/:serial/commands` with
+`{ cmd, ... }`. `sites/commands.js` holds about forty named commands, each with its permission:
+`ocpp.*` (start, stop, set_limit, set_config, reset, reserve, send_local_list, ...), `cpms.*`
+(summary, tags, car profiles, server log) and `driver.*` (the homeowner's own status, start, stop,
+history, reservations). The charger page and the phone app use this bus rather than one route
+per action.
+
+**Homeowner features** (`api/homeowner.js`, `api/chargingGoals.js`): charging plans, inbox and
+preferences, charging goals, tariff, push devices. Permissions `profiles.view`, `profiles.apply`,
+`charge.own`.
+
+**Operations** (`api/operations.js`): `GET /operations`, `GET /operations/power?chargerId=&hours=`,
+`POST /operations/alerts/:id` (alerts.manage).
+
+**Admin** (`api/admin.js`): `GET`, `POST`, `PATCH`, `DELETE /users...`, `POST /users/:name/password`
+(who may manage whom is in `canManageRole`), `GET /roles`, `GET /audit` (audit.view), `GET /setup`
+and `POST /setup/test-email` (setup.manage).
+
+`GET /api/health` needs no login and returns `{ ok, chargersOnline }`; Docker's health check
+uses it.
+
+### A dashboard request
+
+```mermaid
+%% Figure 3. A dashboard action, for example Start charging
+sequenceDiagram
+    participant B as Browser
+    participant API as Express /api
+    participant A as auth/access
+    participant S as sites/commands
+    participant H as OCPP hub
+    participant DB as PostgreSQL
+
+    B->>API: POST /sites/E1W.../commands {cmd: ocpp.start}
+    API->>A: requireUser (token in auth_sessions)
+    A-->>API: user
+    API->>S: run command
+    S->>A: can(user, chargers.control), assertHome
+    S->>H: request(RemoteStartTransaction)
+    H->>DB: insert ocpp_commands
+    H-->>S: reply Accepted
+    S->>DB: audit_log
+    S-->>API: result
+    API-->>B: 200 JSON
+```
+
+## Live updates
+
+`live.js` attaches Socket.IO to the HTTP server. A socket sends its login token first, then joins
+rooms by what it may see:
+
+| Room | Who | Gets |
+|---|---|---|
+| `staff` | super admin, staff, viewer | every charger, session and command event; `pending` when a new charger waits |
+| `home:<id>` | technicians and homeowners of that home | charger status of that home |
+| `homeall:<id>` | technicians assigned to that home | every session and command of the home |
+| `tag:<home>:<card>` | a homeowner | their own sessions |
+| `cp:<charger>` | on demand (`watch`) | raw OCPP traffic of one charger, for the log |
+
+The dashboard's **Live** indicator is this socket. The Overview page also polls `/operations`
+every 15 s because its figures are aggregated, not event-driven.
+
+## Database
+
+PostgreSQL, one database, schema in `db/migrations`, applied at start-up in file order and
+recorded in `schema_migrations`. A migration runs once; never edit one that has shipped, add a
+new file.
+
+| Group | Tables |
+|---|---|
+| Accounts | `users`, `user_homes`, `auth_sessions`, `api_keys`, `signups`, `password_resets`, `password` email codes |
+| Homes and chargers | `homes`, `chargers`, `pending_chargers`, `id_tags`, `reservations`, `settings` |
+| Charging | `sessions`, `session_tariffs`, `home_tariffs`, `car_profiles`, `saved_profiles`, `charger_plans`, `charging_goals` |
+| OCPP log | `ocpp_messages`, `ocpp_commands` |
+| Site limit | `load_config`, `load_runtime`, `load_history` |
+| Operations | `operations_alerts`, `charger_meter_samples` |
+| Homeowner | `homeowner_notifications`, `homeowner_notification_preferences`, `push_devices`, `push_deliveries` |
+| Audit | `audit_log` |
+| Legacy | `devices`, `solar_config` (from before the standalone design; unused) |
+
+Retention: OCPP messages 14 days (`MSG_RETENTION_DAYS`); charger power samples and load history
+14 days; resolved alerts 30 days; audit rows and expired tokens pruned hourly. Sessions, homes,
+users and goals are kept.
+
+All SQL is in `db/*.js`; nothing else builds queries. `db/pool.js` gives `pool.query` and
+`transaction(fn)`.
+
+## Configuration
+
+Read once at start from the environment (`backend/.env` in development, the compose file in
+production). Defaults in brackets.
+
+| Setting | Meaning |
+|---|---|
+| `PORT` [3001], `HOST` [0.0.0.0] | Where to listen |
+| `PUBLIC_URL` | The address chargers and apps use; shown on the Setup page |
+| `TRUST_PROXY` [false] | Set true behind nginx so client IPs come from `X-Forwarded-For` |
+| `DATABASE_URL`, `DB_POOL_MAX` [10], `DB_SSL` | PostgreSQL |
+| `FRONTEND_DIR` | The built dashboard to serve |
+| `SESSION_HOURS` [12] | Login token life |
+| `BOOTSTRAP_ADMIN`, `BOOTSTRAP_ADMIN_PASSWORD` | The first super admin, made only when none exists |
+| `OCPP_HEARTBEAT_INTERVAL` [60] | Seconds, told to chargers at boot |
+| `COMMAND_REPLY_TIMEOUT_S` [20], `CMD_PENDING_TTL_S` [300] | Command queue timing |
+| `MSG_RETENTION_DAYS` [14] | OCPP log retention |
+| `DEFAULT_CHARGER_MAX_KW` [22] | For chargers approved without a maximum |
+| `CARD_SYNC_DELAY_S` [30] | Delay before a changed card list is sent |
+| `LOAD_CONTROL_S` [30] | Site limit round interval |
+| `API_SOLAR_URL`, `API_SOLAR_EMAIL`, `API_SOLAR_PASSWORD`, `API_SOLAR_POLL_S` [60] | Smart meter source; empty URL = off |
+| `SMTP_HOST`, `SMTP_PORT` [587], `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Email; empty host = off, passwords shown on screen instead |
+| `FIREBASE_SERVICE_ACCOUNT_FILE` | Push; unset = off |
+
+## Security notes
+
+- Passwords are hashed with scrypt; login tokens and OCPP passwords are stored hashed; API keys
+  show only a prefix after creation.
+- Every route checks a permission and a home scope. Role names are never compared in routes;
+  `auth/permissions.js` is the single table to change.
+- The public account routes are rate-limited per IP; join codes and email codes expire.
+- Security headers are set on every response; `/api` responses are never cached.
+- OCPP: Basic Auth over TLS (Security Profile 2), one socket per charger, message size cap, pending
+  socket caps, nginx connection and rate limits on `/ocpp/`.
+- A malformed `/ocpp/<id>` path, an unknown charger or an unexpected error on one connection
+  closes that connection only; the upgrade handler never throws (an unhandled rejection would stop
+  the process on Node 22).
+- A meter key can post one home's reading and nothing else.
+- Server secrets (`.env`, the signing key, the Firebase file) are never in the image or the repo.
+
+## Running it
+
+### Production
+
+`Dockerfile` builds the dashboard, then the backend, into one image (`solgrid-cpms`). On the server
+`~/solgrid/deploy/docker-compose.yml` runs three containers: `cpms` (the image, port 3001 on
+localhost only), `postgres` (volume `pg_data`) and `backup` (a nightly `pg_dump` kept
+`BACKUP_KEEP_DAYS` days in `deploy/backups`). nginx on the host terminates TLS and proxies `/` and
+`/ocpp/` to 3001 (`deploy/nginx/cpms.conf`). Settings come from `deploy/.env`.
+
+Deploying a change, the way it was done on 10 and 11 November 2026:
+
+1. `git archive` the commit to the server; `docker build -t solgrid-cpms:<tag> .` there.
+2. `docker tag solgrid-cpms:latest solgrid-cpms:pre-<tag>` for rollback; `pg_dump` the database
+   when the change has a migration.
+3. Check no car is charging (`sessions.status = 'charging'`), then
+   `docker tag solgrid-cpms:<tag> solgrid-cpms:latest` and `docker compose up -d --no-build cpms`.
+4. Wait for the health check, confirm `chargersOnline` returns to its previous value and the log
+   shows the migration applied.
+5. Roll back by retagging `pre-<tag>` as `latest` and running the same compose command.
+
+### Development
+
+```
+cd backend && cp .env.example .env     # set DATABASE_URL and BOOTSTRAP_ADMIN
+npm install && npm run dev             # node --watch server.js
+cd ../frontend && npm install && npm run dev
+```
+
+The dashboard dev server proxies `/api` to the backend. `npm run build` in `frontend` writes
+`dist`, which the backend serves.
+
+### Tests
+
+`npm test` in `backend` runs every `test/*.test.js` with `node --test`. Each file starts a real
+server on a fresh database (`test/helpers.js`), so a PostgreSQL that can create databases must be
+reachable: `TEST_DATABASE_ADMIN_URL`, default `postgres://cpms:cpms@127.0.0.1:5433/postgres`. The
+suites: server (API, chargers, sessions), signup, mail, pending chargers, card sync, load, load
+reliability, predictive, operations, homeowner, goals. About 100 tests, 3 to 4 minutes.
+
+`tools/sim-charger.js` is the charger used by the tests: it connects, boots, starts and stops
+sessions, sends MeterValues with a chosen timestamp, and answers server calls with overridable
+replies.
+
+Browser checks need Playwright from another project: `tools/check-load-ui.js`,
+`tools/check-operations-ui.js` and `tools/shoot-web-guide.js` (retakes the guide's screenshots),
+run with `PLAYWRIGHT_MODULE_PATH` pointing to `playwright-core`.
+
+### Shell tools
+
+`node scripts/user.js add <name> --role staff`, `node scripts/user.js password <name>`,
+`node scripts/user.js list`. In production: `docker exec -w /app/backend cpms-cpms-1 node scripts/user.js ...`.
+
+## Adding things
+
+- **A new API route:** add it to the router whose file owns that area, check a permission with
+  `requirePermission` and the home with `assertHome` or `homeScope`, put SQL in `db/`, and write
+  the audit row for anything that changes data. Add a test in the matching suite.
+- **A new charger action for the app or charger page:** add a `command('name', 'permission', fn)`
+  in `sites/commands.js`; it is then available through `POST /sites/:serial/commands`.
+- **A new table or column:** a new numbered file in `db/migrations`, never an edit to an old one.
+- **A new background job:** a class with `start()` and `close()`, created in `server.js`, closed
+  in `shutdown`; take an advisory lock if it writes shared rows.
+- **A new setting:** add it to `config.js` with a default, document it in `.env.example` and
+  `deploy/.env.example`, and pass it through in `deploy/docker-compose.yml`.
