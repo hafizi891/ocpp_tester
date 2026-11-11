@@ -320,6 +320,46 @@ live from MeterValues every 10 to 30 s, and sessions start and stop. The round w
    go down at once and up by at most 1 kW per round, so an underestimate corrects itself before
    it matters.
 
+### The formulas
+
+```text
+building(t)  = meter import at time t  -  chargers' power at time t
+cushion      = max( minCushionKw , biggest rise of building in any window of max(5 min, reading age) )
+spare        = max( 0 , siteLimitKw - building(latest) - cushion )
+reserved     = sum over offline chargers of max( its floor , its still-valid limit )
+budget       = max( 0 , spare - reserved )
+
+floor per charger  = fallbackKw / number of chargers in the home
+minimum per car    = 6 A x 230 V x phases   (1.4 kW single-phase, 4.2 kW three-phase)
+amps on a profile  = kW x 1000 / (230 x phases)
+
+share: every car gets its minimum first, in order; a car that cannot get its minimum is paused (0);
+       what is left is split equally among the running cars, up to each car's maximum
+step:  new limit = target           if target <= old limit  (down at once)
+       new limit = old + 1 kW       if target is higher     (up slowly, never above target)
+```
+
+A worked example, one home, site limit 20 kW, fallback 6 kW, two chargers:
+
+| Step | Value | How |
+|---|---|---|
+| Meter reading at 10:05 | 14.0 kW import | from api_solar |
+| Chargers' power at 10:05 | 7.0 kW | charger A's MeterValues around 10:05 |
+| Building at 10:05 | 7.0 kW | 14.0 - 7.0 |
+| Cushion | 2.0 kW | biggest 5-min rise in the last hour was 1.5 kW; minimum 2 wins |
+| Spare | 11.0 kW | 20 - 7.0 - 2.0 |
+| Reserved | 3.0 kW | charger B is offline; its floor is 6 / 2 chargers |
+| Budget | 8.0 kW | 11.0 - 3.0 |
+| Share, only car A charging (three-phase, max 22) | 8.0 kW | minimum 4.2, then all the rest |
+| Step, A's previous limit was 7.0 | 8.0 kW | up by 1 kW is allowed |
+| Profile sent to A | 11.6 A | 8000 / (230 x 3) |
+
+The same budget with two cars, A (three-phase) and C (single-phase, max 7.4 kW): minimums first,
+4.2 + 1.4 = 5.6 kW, leaving 2.4 kW split equally, so A gets 5.4 kW (7.8 A) and C gets 2.6 kW
+(11.3 A). If the budget had been 5 kW only one minimum fits: the car first in the queue (oldest
+session, or the one whose waiting turn has come) gets its minimum and the other is paused until a
+rotation turn or the end of the first session.
+
 If no reading arrives for `staleAfterMin` minutes (15, at least 5) the home drops to the
 fallback: the chargers share `fallbackKw` (6). A charger with a session but no fresh power
 reading of its own (`chargerStaleAfterS`, 120 s) is treated the same way, because its draw at
