@@ -20,6 +20,7 @@ const apiKeys    = require('../db/apiKeys');
 const { API_KEY_PREFIX } = require('../auth/sessions');
 const { homeScope, assertHome, ownCardOnly, requirePermission, requirePerson, seesAllHomes } = require('../auth/access');
 const { wrap, intParam, optionalString, httpError, sendCsv } = require('./util');
+const commissioning = require('../ocpp/commissioning');
 
 const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx'];
 
@@ -280,6 +281,13 @@ module.exports = function homeRoutes(ctx) {
     res.status(202).json(hub.send(c.id, action, payload, { requestedBy: req.user.username }));
   }));
 
+  // Commissioning step 1: every OCPP command the charger must answer, with a verdict each
+  r.post('/chargers/:chargerId/commissioning', requirePermission('chargers.maintain'), wrap(async (req, res) => {
+    const c = loadCharger(req);
+    audit(req.user.username, 'ocpp.commissioning', { charger: c.id }, c.homeId).catch(() => {});
+    res.json(await commissioning.runOcppChecks(hub, c.id, req.user.username));
+  }));
+
   r.get('/chargers/:chargerId/commands', requirePermission('ocpp.log'), wrap(async (req, res) => {
     const c = loadCharger(req);
     res.json(await ocppDb.listCommands([c.id], Number(req.query.limit) || 80));
@@ -471,6 +479,12 @@ module.exports = function homeRoutes(ctx) {
       predictiveState: st.predictive?.state, predictiveKw: st.predictive?.chargers?.find(p => p.id === c.id)?.kw,
       alerts: (st.alerts || []).map(a => a.message).join('; '),
     }))));
+  }));
+
+  // Commissioning step 2: is load balancing working, with every number behind the answer
+  r.get('/homes/:homeId/load/check', requirePermission('load.view'), wrap(async (req, res) => {
+    const home = await loadHome(req);
+    res.json(commissioning.loadCheck({ home, load: ctx.load.get(home.id), chargers: hub.list([home.id]), feed: ctx.feed.status() }));
   }));
 
   // Stations in api_solar, to link a home to its FusionSolar station (smart meter), or make a home from one

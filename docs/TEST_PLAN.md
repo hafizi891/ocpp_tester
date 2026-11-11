@@ -26,6 +26,33 @@ the address bar on the home's page).
 Every test has a **proof** column. Keep the CSV files named by test ID and date in one folder;
 the record sheet at the end lists what to write down.
 
+## The Commissioning tab
+
+Each home has a **Commissioning** tab (staff and technicians) that runs the two parts of this plan
+from the dashboard, so most tests below can be read off the screen instead of the CSV.
+
+![Commissioning tab: step 1 results and step 2 checks](images/web/commissioning.png)
+
+**Step 1, OCPP commands.** One button per charger. It sends, in order: GetConfiguration,
+ChangeConfiguration (HeartbeatInterval, set to the value the charger already has),
+TriggerMessage for Heartbeat, StatusNotification and MeterValues, GetLocalListVersion,
+SetChargingProfile (a test limit at the charger's maximum, profile 99), GetCompositeSchedule,
+ClearChargingProfile (removes profile 99) and DataTransfer. Each row shows the reply, the time it
+took and Pass, Check or Fail. Three more rows show whether the triggered Heartbeat,
+StatusNotification and MeterValues actually came back from the charger within 8 seconds. A
+charger that answers `NotSupported` to SetChargingProfile fails: load balancing cannot limit it.
+The run covers tests O1, O4, O6, O11, O13 and L2 in one go; the rest need a real card or cable.
+
+**Step 2, load balancing.** Refreshes every 10 seconds while you watch. The checks list is:
+site limit on, home linked to its meter, api_solar reachable, meter reading fresh (under 6
+minutes), building load known, controller sharing from the meter, a control round in the last
+2 minutes, then per charger: online, reports its power, accepted its limit, stays under its
+limit, supply phase set when phase limits are on; then the predictive state, meter history, live
+limit not above the predicted one, and no warnings. Under it, every number of the round (mode,
+meter reading and age, building, cushion, spare, reserve, cars now, floor), each charger's
+measured power, asked and applied limit and expiry, and the predictive table per phase. The
+"Download rounds CSV" button saves the same rounds file as the curl command below.
+
 ## The CSV exports
 
 Any of these three lists downloads as CSV when `format=csv` is added. Excel opens them.

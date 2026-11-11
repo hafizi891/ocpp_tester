@@ -9,6 +9,7 @@ import Energy from './home/Energy';
 import Cards from './home/Cards';
 import CarProfiles from './home/CarProfiles';
 import Load from './home/Load';
+import Commissioning from './home/Commissioning';
 import JoinCode from './home/JoinCode';
 import Activity from './Activity';
 import { can } from '../perm';
@@ -30,7 +31,7 @@ export default function Home({ id, tab, user }) {
     ...(staff ? [
       { key: 'cards', label: 'Cards' },
       { key: 'profiles', label: 'Car profiles' },
-      ...(can(user, 'load.view') ? [{ key: 'load', label: 'Site limit' }] : []),
+      ...(can(user, 'load.view') ? [{ key: 'load', label: 'Site limit' }, { key: 'commissioning', label: 'Commissioning' }] : []),
       { key: 'activity', label: 'Activity' },
     ] : []),
   ];
@@ -58,6 +59,7 @@ export default function Home({ id, tab, user }) {
         {current === 'cards' && <Cards home={h} user={user} />}
         {current === 'profiles' && <CarProfiles home={h} user={user} />}
         {current === 'load' && <Load home={h} user={user} />}
+        {current === 'commissioning' && <Commissioning home={h} user={user} />}
         {current === 'activity' && <Activity homeId={h.id} embedded />}
       </div>
       <HomeForm open={editing} home={h} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); home.reload(); }} />

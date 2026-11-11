@@ -212,6 +212,18 @@ this home under its limit**, and save. The meter table underneath should show gr
 positive number while the house is drawing from the grid. [LOAD_MANAGEMENT.md](LOAD_MANAGEMENT.md)
 explains the figures.
 
+### Commissioning tab
+
+![Commissioning](images/web/commissioning.png)
+
+The test plan on screen, for a technician handing over a home. Step 1 sends every OCPP command
+SolGrid relies on to a charger (one button per charger) and lists each reply with Pass, Check or
+Fail; a test limit is set and cleared again, nothing else on the charger changes. Step 2 watches
+load balancing: a list of checks (meter linked, reading fresh, building load known, each charger
+online, reporting power, holding its limit, predictive state) refreshed every 10 seconds, every
+number of the current round, and a button to download the control rounds as CSV. What each
+check means and the values to expect are in [TEST_PLAN.md](TEST_PLAN.md).
+
 ### Activity tab
 
 ![Home activity](images/web/home-activity.png)
