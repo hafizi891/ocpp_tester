@@ -228,6 +228,49 @@ sequenceDiagram
     L->>B: session
 ```
 
+### What the charger does, day to day
+
+A charger with no car plugged in is not silent. This is its normal life with SolGrid:
+
+1. **Boot.** When it powers on or reconnects it sends BootNotification. The hub answers Accepted
+   and tells it the heartbeat interval. The load manager then re-sends the floor profile, and
+   card sync checks its card list five seconds later.
+2. **Heartbeat.** Every `OCPP_HEARTBEAT_INTERVAL` seconds (60) the charger sends Heartbeat and
+   the hub answers with the server time. This is standard OCPP 1.6: the charger asks for the
+   interval at boot and the server decides it. SolGrid sets it from the `.env`; the charger's own
+   `HeartbeatInterval` setting on the Charger page is only what the charger currently holds. A
+   charger that sends anything else (status, meter values) may skip a heartbeat, so "last seen"
+   moves on any message. On top of that the hub pings every socket every 30 s and drops one that
+   does not answer, which is how a charger with a dead internet link shows offline within a
+   minute.
+3. **Status.** StatusNotification whenever a connector changes: Available, Preparing (plugged
+   in), Charging, SuspendedEV (car full or paused), Finishing, Faulted. The Chargers page shows
+   this colour.
+4. **Card tap.** The charger sends Authorize with the card ID. The hub checks the home's card
+   list, then the homeowners' own cards, then the home's "any card can start charging" setting.
+   Accepted starts the session (StartTransaction). If the charger cannot reach the server it
+   uses its local list instead (see card sync below).
+5. **Charging.** MeterValues every `MeterValueSampleInterval` seconds (a setting on the charger,
+   10 to 30 s is right; the Charger page can change it). Each one carries power and energy. The
+   load manager uses the power; the session and the Energy page use the energy. The charger
+   obeys whatever charging profile the load manager last sent and goes back to the floor when
+   that profile expires.
+6. **Stop.** Card tap again, or the car unplugs, or a remote stop (charging goal, dashboard
+   button): StopTransaction closes the session with the final energy and cost.
+7. **Offline.** The charger keeps working from what it has: the floor profile limits its power,
+   the local card list decides who may charge, and it stores transactions and sends them when
+   it reconnects. The hub accepts a late StartTransaction for a session it already knows.
+
+**Card sync.** Staff add a card on the home's Cards page (two cards per home is the usual
+install). Nothing is typed into the charger. The home's card list version goes up, and 30 s
+later card sync asks each connected charger of that home for its list version
+(GetLocalListVersion). If it differs, the hub sends the whole list (SendLocalList, full update):
+the listed cards with their status (Accepted or Blocked) and expiry, plus the cards of the home's
+driver accounts. The same check runs when a charger boots or moves to another home. A charger
+that answers version -1 or NotSupported has no local list; it then asks the server for every
+tap and is left alone until its next boot. Online, the server's answer always wins; the local
+list only matters when the charger cannot reach the server.
+
 ## Background workers
 
 All run inside the process on timers; none needs the API to be busy.
@@ -238,14 +281,70 @@ All run inside the process on timers; none needs the API to be busy.
 | Load manager | `ocpp/loadManager.js` | `LOAD_CONTROL_S` (30 s), and on each new meter reading | One control round per home with the site limit on: floor, budget, share, send limits, save history; then the predictive check |
 | api_solar poller | `ocpp/apiSolar.js` | `API_SOLAR_POLL_S` (60 s) | Reads every linked home's meter; hourly, 14 days of history |
 | Operations | `operations.js` | 30 s | Alert conditions (offline, fault, stale power, limit not followed, meter missing) and a power sample per charger |
-| Card sync | `ocpp/cardSync.js` | `CARD_SYNC_DELAY_S` (30 s) after a change | Sends the home's card list to its chargers (SendLocalList) |
+| Card sync | `ocpp/cardSync.js` | `CARD_SYNC_DELAY_S` (30 s) after a card change, and on boot | Sends the home's card list to its chargers (SendLocalList), so cards work offline |
 | Charging goals | `ocpp/goals.js` | 2 s, and on session events | Starts and stops sessions for goals |
 | Push delivery | `push.js` | 5 s | Sends new inbox messages to registered phones, when configured |
-| Prune | `server.js` | 1 h | Deletes old OCPP messages, expired login sessions and email codes, old audit rows, stale pending chargers; the load manager and operations prune their own tables |
+| Prune | `server.js` | 1 h | Housekeeping: deletes rows past their keep time so the database does not grow for ever. OCPP messages after `MSG_RETENTION_DAYS`, expired login sessions and email codes, old audit rows, pending chargers nobody approved; the load manager and operations prune their own tables |
 
 Workers that write shared rows take a PostgreSQL advisory lock first (operations, goals, push),
 so a second server process against the same database would not double-act. Nothing else is
 designed for more than one process: rate limits, pending sockets and live rooms are in memory.
+
+## Site load management with 5-minute meter data
+
+The home's smart meter is Huawei equipment. FusionSolar publishes a new reading about every
+5 minutes, api_solar copies it into its database, and SolGrid's poller asks api_solar every
+`API_SOLAR_POLL_S` seconds (60). So most polls return the same reading as the last one; the
+poller passes it on anyway and the load manager replaces the reading with the same timestamp
+instead of adding a second one. A genuinely new reading triggers a control round at once.
+
+Between meter readings the load manager still runs a round every `LOAD_CONTROL_S` seconds
+(30). What changes from round to round is not the meter but the chargers: their power arrives
+live from MeterValues every 10 to 30 s, and sessions start and stop. The round works like this:
+
+1. **Building load.** The meter reading is total grid import at its own time, which includes
+   the cars. The load manager stores one power sample per charger per MeterValues, so it can
+   look up what the chargers drew at the meter's timestamp and subtract it. What is left is the
+   house itself (lights, air conditioning, pumps), which changes slowly. This is why a reading a
+   few minutes old is still useful: the fast part (the cars) is known live, the slow part (the
+   house) is taken from the last reading.
+2. **Cushion.** The biggest rise of the building load in any 5-minute window of the last hour,
+   never less than `minCushionKw`. When the latest reading is older than 5 minutes the window
+   grows to the reading's age, so an old reading means a bigger cushion, not a bigger budget.
+3. **Spare.** Site limit minus building load minus cushion, minus what is kept for chargers that
+   are offline (they may be charging at their floor).
+4. **Share.** The spare is split among the charging cars, oldest session first, rotating a
+   waiting car in every `rotationMin` minutes when not every car fits. A car that would get
+   less than 6 A is paused rather than given a limit it cannot use.
+5. **Send.** Each charger gets a ChargePointMaxProfile that expires after three rounds. Limits
+   go down at once and up by at most 1 kW per round, so an underestimate corrects itself before
+   it matters.
+
+If no reading arrives for `staleAfterMin` minutes (15, at least 5) the home drops to the
+fallback: the chargers share `fallbackKw` (6). A charger with a session but no fresh power
+reading of its own (`chargerStaleAfterS`, 120 s) is treated the same way, because its draw at
+the meter time is unknown.
+
+### The predictive check
+
+The predictive controller runs in shadow mode: every round it computes what it would send and
+the Site limit page shows that beside what the live controller actually sent. It uses the same
+time-matched building load plus up to 14 days of readings fetched hourly from api_solar's
+`/meters/history`, and it reserves per phase when phase limits are set. Its state follows the
+age of the latest meter reading, measured from the meter's own `collect_time`:
+
+| State | When | What it would do |
+|---|---|---|
+| PREDICTIVE | reading under 6 min old | Full budget, per phase when phase limits exist |
+| DEGRADED | 6 to 10 min old | No limit goes up; cuts still apply |
+| FALLBACK | over 10 min old, no reading, charger power at the reading time unknown, or a charger refused its last limit | Chargers share the floor |
+| DISABLED | site limit off, or a single-phase charger has no supply phase set with phase limits on | Nothing |
+
+With a 5-minute meter, a healthy home cycles between PREDICTIVE and the start of DEGRADED: the
+reading is 0 to 5 minutes old most of the time and reaches 6 minutes only when FusionSolar or
+api_solar is late. The live controller, with its 15-minute stale limit, is the one in charge
+until the two have been compared on real homes. The maths, settings and verification record are
+in [LOAD_MANAGEMENT.md](LOAD_MANAGEMENT.md).
 
 ## HTTP API
 
