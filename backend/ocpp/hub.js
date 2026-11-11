@@ -22,6 +22,7 @@ const tagsDb       = require('../db/tags');
 const usersDb      = require('../db/users');
 const reservationsDb = require('../db/reservations');
 const profilesDb   = require('../db/profiles');
+const tariffs      = require('./tariffs');
 const { checkPasswordAsync, clientIp, httpError } = require('../auth/crypto');
 
 // A charger that never answers must not block its queue for long
@@ -332,6 +333,8 @@ class OcppHub extends EventEmitter {
       idTag: p.idTag || '', startedAt, meterStart: Number(p.meterStart) || 0,
     });
     this._setActive(session);
+    // The home's tariff at the start prices the whole session, even if it is edited meanwhile
+    await tariffs.capture(session);
     // Load control: 0 kW until the first MeterValues; expires like any sample, so a silent charger shows as stale
     this.emit('power', { homeId: charger.homeId, id: charger.id, at: Date.parse(startedAt), kw: 0 });
     if (p.reservationId != null) reservationsDb.setStatus(Number(p.reservationId), 'used').catch(() => {});
@@ -364,7 +367,7 @@ class OcppHub extends EventEmitter {
     const stopWh = meterStop != null && Number.isFinite(Number(meterStop)) ? Number(meterStop) : null;
     const energyKwh = stopWh != null ? Math.max(0, +((stopWh - session.meterStart) / 1000).toFixed(3)) : session.energyKwh;
     const home = await homesDb.get(session.homeId);
-    const amount = +(energyKwh * (home?.tariffPerKwh || 0)).toFixed(2);
+    const amount = await tariffs.cost(session, energyKwh, stoppedAt) ?? +(energyKwh * (home?.tariffPerKwh || 0)).toFixed(2);
     const done = await sessionsDb.stop(session.id, { energyKwh, amount, meterStop: stopWh, stopReason: reason, stoppedAt });
     this.active.get(session.chargerId)?.delete(session.connectorId);
     // Load control: an idle charger draws 0 kW however long it sends no MeterValues
@@ -401,15 +404,20 @@ class OcppHub extends EventEmitter {
     if (Number.isFinite(latestAt) && latestAt >= Date.parse(charger.meter?.at || '1970-01-01') && latestAt <= Date.now() + 5000) {
       charger.meter = meterReading(samples, values[values.length - 1].timestamp);
     }
-    const session = (p.transactionId != null && this._findActiveByTx(charger.id, Number(p.transactionId)))
-      || this.active.get(charger.id)?.get(connectorId);
+    // A reading for an unknown transaction must not be counted toward another session (energy goals stop on it)
+    const session = p.transactionId != null ? this._findActiveByTx(charger.id, Number(p.transactionId))
+      : this.active.get(charger.id)?.get(connectorId);
 
     // Default measurand is Energy.Active.Import.Register (Wh unless unit says kWh)
     const energy = samples.find(s => (!s.measurand || s.measurand === 'Energy.Active.Import.Register' || s.measurand === 'Energy.Active.Import') && !s.phase);
-    if (energy && session) {
+    // Only readings from this session, in time order, and not from the future move its energy
+    if (energy && session && Number.isFinite(latestAt) && latestAt >= +new Date(session.startedAt)
+        && latestAt >= (session.energyAt || 0) && latestAt <= Date.now() + 5000) {
       const wh = Number(energy.value) * (String(energy.unit).toLowerCase() === 'kwh' ? 1000 : 1);
       if (Number.isFinite(wh)) {
-        const kwh = Math.max(0, +((wh - session.meterStart) / 1000).toFixed(3));
+        const kwh = Math.max(session.energyKwh || 0, +((wh - session.meterStart) / 1000).toFixed(3));
+        session.energyAt = latestAt;
+        session.amount = await tariffs.cost(session, kwh, new Date(latestAt).toISOString()) ?? session.amount;
         if (kwh !== session.energyKwh) {
           session.energyKwh = kwh;
           await sessionsDb.updateEnergy(session.id, kwh);

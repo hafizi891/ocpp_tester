@@ -80,9 +80,12 @@ async function main() {
   const pending = new PendingChargers({ hub, log });
   const feed = new ApiSolar({ load, log }).start();
   const operations = new Operations({ hub, load, log }).start();
+  const chargingGoals = new (require('./ocpp/goals').ChargingGoals)({ hub, log }).start();
+  // Off until FIREBASE_SERVICE_ACCOUNT_FILE points to a Firebase service account
+  const push = new (require('./push').PushDelivery)({ log }).start();
 
   const ctx = {
-    hub, load, feed, operations, cardSync, pending, log, ocppUrl,
+    hub, load, feed, operations, cardSync, pending, log, ocppUrl, push,
     publicUrl: config.publicUrl,
     defaultMaxKw: config.defaultChargerMaxKw,
   };
@@ -109,6 +112,7 @@ async function main() {
   app.use('/api', require('./api/homes')(ctx));
   app.use('/api', require('./api/homeowner')(ctx));
   app.use('/api', require('./api/operations')(ctx));
+  app.use('/api', require('./api/chargingGoals')(ctx));
   app.use('/api', require('./api/admin')(ctx));
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 
@@ -204,6 +208,8 @@ async function main() {
     await homeownerInbox.close();
     await operations.close();
     await load.close();
+    await chargingGoals.close();
+    await push.close();
     live.close();
     io.close();
     await pool.end().catch(() => {});
