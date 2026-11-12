@@ -46,24 +46,24 @@ function OcppChecks({ charger, canRun }) {
           <div className="table-wrap">
             <table className="table">
               <caption className="sr-only">OCPP commands sent to {charger.id} and their replies</caption>
-              <thead><tr><th scope="col">Command</th><th scope="col">Sent</th><th scope="col">Reply</th><th scope="col" className="num">Time</th><th scope="col">Result</th></tr></thead>
+              <thead><tr><th scope="col">Command</th><th scope="col">Result</th><th scope="col">Sent</th><th scope="col">Reply</th><th scope="col" className="num">Time</th></tr></thead>
               <tbody>
                 {report.steps.map((s, i) => (
                   <tr key={i}>
                     <td className="mono">{s.action}</td>
-                    <td>{s.detail}</td>
-                    <td>{s.note}</td>
-                    <td className="num">{s.ms} ms</td>
                     <td><Verdict v={s.verdict} /></td>
+                    <td>{s.detail}</td>
+                    <td>{s.reply ? <details className="reply"><summary>{s.note}</summary><pre className="log-payload">{JSON.stringify(s.reply, null, 2)}</pre></details> : s.note}</td>
+                    <td className="num">{s.ms} ms</td>
                   </tr>
                 ))}
                 {report.inbound.map(m => (
                   <tr key={`in-${m.action}`}>
                     <td className="mono">{m.action}</td>
+                    <td><Verdict v={m.verdict} /></td>
                     <td>from the charger</td>
                     <td>{m.note}</td>
-                    <td className="num">{m.at ? fmtDateTime(m.at) : '-'}</td>
-                    <td><Verdict v={m.verdict} /></td>
+                    <td className="num">{m.at ? new Date(m.at).toLocaleTimeString() : '-'}</td>
                   </tr>
                 ))}
               </tbody>

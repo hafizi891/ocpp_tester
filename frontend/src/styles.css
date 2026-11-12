@@ -514,3 +514,10 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .station-pick { border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 12px 14px 14px; }
 .station-pick legend { padding: 0 6px; }
 .station-linked { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+
+/* A command's reply on the Commissioning tab: the verdict note is the summary, the payload opens under it */
+.reply summary { cursor: pointer; list-style: none; text-decoration: underline dotted; text-underline-offset: 3px; }
+.reply summary::-webkit-details-marker { display: none; }
+.reply[open] summary { margin-bottom: 8px; }
+.reply .log-payload { margin: 0; max-height: 320px; overflow: auto; }
+.reply { min-width: 160px; }
