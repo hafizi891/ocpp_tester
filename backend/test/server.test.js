@@ -487,3 +487,22 @@ test('activity filters: type, person, text and time, searched in the database', 
   assert.equal((await srv.api('GET', '/api/audit?kind=nonsense', undefined, admin)).status, 400);
   assert.equal((await srv.api('GET', '/api/audit?from=yesterday', undefined, admin)).status, 400);
 });
+
+test('ocpp.schedule asks in amps and works out watts from the charger\'s phases', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.login('boss', 'boss-password-123');
+    const home = (await srv.api('POST', '/api/homes', { name: 'Schedule home' }, admin)).data;
+    const pw = (await srv.api('POST', '/api/chargers', { id: 'SCH1', homeId: home.id, maxKw: 22, phases: 3 }, admin)).data.password;
+    const sim = new SimCharger({ url: srv.ocppUrl, id: 'SCH1', password: pw });
+    let asked;
+    // Like the X-Miles firmware: answers in amps with numberPhases 1 on a 3-phase charger
+    sim.answers.GetCompositeSchedule = p => { asked = p.chargingRateUnit; return { status: 'Accepted', connectorId: 1, chargingSchedule: { chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: 18.4, numberPhases: 1 }] } }; };
+    await sim.connect();
+    const code = (await srv.api('GET', '/api/sites', undefined, admin)).data.sites.find(s => s.chargers.some(c => c.id === 'SCH1')).serial;
+    const r = (await srv.api('POST', `/api/sites/${code}/commands`, { cmd: 'ocpp.schedule', charge_point: 'SCH1' }, admin)).data;
+    assert.equal(asked, 'A');
+    assert.deepEqual(r.data.periods[0], { start_s: 0, phases: 3, limit: 12696, amps: 18.4 });
+    sim.close?.();
+  } finally { await srv.stop(); }
+});

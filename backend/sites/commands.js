@@ -201,13 +201,18 @@ command('ocpp.reset', 'chargers.maintain', async (ctx, req) => {
 
 command('ocpp.schedule', 'chargers.view', async (ctx, req) => {
   const duration = Math.max(60, Math.min(86400, intArg(req, 'duration', 3600)));
-  const r = await send(ctx, cpArg(req), 'GetCompositeSchedule', { connectorId: intArg(req, 'connector', 1), duration, chargingRateUnit: 'W' });
+  // Asked in amps: some firmware (X-Miles) converts to watts for one phase only, a third of the
+  // real figure on a 3-phase charger. Watts are worked out here from the charger's own phases.
+  const r = await send(ctx, cpArg(req), 'GetCompositeSchedule', { connectorId: intArg(req, 'connector', 1), duration, chargingRateUnit: 'A' });
   if (r.reply.status !== 'Accepted') return ['no limit', { charge_point: r.cp, limited: false, status: r.reply.status }];
   const sched = r.reply.chargingSchedule || {};
   const periods = sched.chargingSchedulePeriod || [];
+  const inAmps = sched.chargingRateUnit !== 'W';
+  const phases = find(ctx, r.cp).phases || 3;
   return [periods.length ? 'limit active' : 'no limit', {
-    charge_point: r.cp, limited: periods.length > 0, unit: sched.chargingRateUnit || 'W', start: r.reply.scheduleStart,
-    periods: periods.slice(0, 24).map(p => ({ start_s: p.startPeriod, limit: p.limit, phases: p.numberPhases })),
+    charge_point: r.cp, limited: periods.length > 0, unit: 'W', start: r.reply.scheduleStart,
+    periods: periods.slice(0, 24).map(p => ({ start_s: p.startPeriod, phases: inAmps ? phases : p.numberPhases,
+      limit: inAmps ? Math.round(p.limit * 230 * phases) : p.limit, ...(inAmps && { amps: p.limit }) })),
   }];
 });
 

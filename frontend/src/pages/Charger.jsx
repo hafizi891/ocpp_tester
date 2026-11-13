@@ -50,7 +50,7 @@ function Controls({ c, home, session, canRestart }) {
         {limit && (
           <p className="quiet" role="status">
             {limit.limited
-              ? `Limited to ${fmtKw((limit.periods[0]?.limit || 0) / (limit.unit === 'W' ? 1000 : 1))} ${limit.unit === 'W' ? 'kW' : 'A'} right now.`
+              ? `Limited to ${fmtKw((limit.periods[0]?.limit || 0) / (limit.unit === 'W' ? 1000 : 1))} ${limit.unit === 'W' ? 'kW' : 'A'}${limit.periods[0]?.amps != null ? ` (${limit.periods[0].amps} A per phase)` : ''} right now.`
               : 'No limit: the charger can use its full power.'}
           </p>
         )}
