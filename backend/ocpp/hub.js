@@ -431,7 +431,9 @@ class OcppHub extends EventEmitter {
       const at = Date.parse(value.timestamp);
       if (kw === null || !Number.isFinite(kw) || kw < 0 || kw > 10000) continue;
       if (Number.isFinite(at) && at <= Date.now() + 5000) {
-        this.emit('power', { homeId: charger.homeId, id: charger.id, at, kw });
+        // Zero power outside a session (a triggered reading) is idle, so it never goes stale for load control
+        const idle = kw < 0.1 && !this.active.get(charger.id)?.size;
+        this.emit('power', { homeId: charger.homeId, id: charger.id, at, kw, idle });
       }
       if (Number.isFinite(at) && at <= Date.now() + 5000 && at >= (charger.powerAt || 0)) {
         charger.powerAt = at;

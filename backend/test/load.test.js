@@ -278,3 +278,22 @@ test('csv export: load history, sessions and OCPP messages download as CSV', asy
     assert.ok(msgs.some(l => l.includes('MeterValues')));
   } finally { await srv.stop(); }
 });
+
+test('a zero reading outside a session counts as idle, so a later meter reading is still split', async () => {
+  const srv = await startServer({ LOAD_CONTROL_S: '1' });
+  try {
+    const admin = await srv.login('boss', 'boss-password-123');
+    const home = (await srv.api('POST', '/api/homes', { name: 'Idle home' }, admin)).data;
+    const pw = (await srv.api('POST', '/api/chargers', { id: 'IDLE1', homeId: home.id, maxKw: 22 }, admin)).data.password;
+    const sim = new SimCharger({ url: srv.ocppUrl, id: 'IDLE1', password: pw, idTag: 'TAG-I' });
+    await sim.connect();
+    // A triggered reading with no car, 5 minutes before the meter reading (older than chargerStaleAfterS)
+    await sim.meter(0, 0, new Date(Date.now() - 5 * MIN).toISOString());
+    await srv.api('POST', `/api/homes/${home.id}/load`, { enabled: true, siteLimitKw: 20, fallbackKw: 6, minCushionKw: 2 }, admin);
+    await srv.api('POST', `/api/homes/${home.id}/load/reading`, { kw: 3 }, admin);
+    await until(async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.status?.lastRun);
+    const { status } = (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data;
+    assert.equal(status.mode, 'active');
+    assert.equal(status.buildingKw, 3);
+  } finally { await srv.stop(); }
+});
