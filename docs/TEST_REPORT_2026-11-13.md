@@ -1,6 +1,6 @@
 # SolGrid Load Balancing Test Report, 13 November 2026
 
-Site: home 1, charger E1W125K100097 (X-Miles EVL008-APP, 3-phase, 22 kW, firmware v1.1.8-260601), Huawei smart meter 1000000073949186 read through api_solar.
+Site: home 1, charger E1W125K100097 (X-Miles EVL008-APP, 3-phase, 22 kW, firmware v1.1.8-260601). For this test home 1 was linked to Huawei smart meter 1000000073949186 at a different house, read through api_solar. The meter does not measure the charger's supply.
 
 Times are UTC. Malaysia time is 8 hours ahead, so 07:00 UTC is 15:00 local.
 
@@ -8,7 +8,7 @@ Times are UTC. Malaysia time is 8 hours ahead, so 07:00 UTC is 15:00 local.
 
 The load balancing controller works. It sends a limit to the charger every 30 seconds and the charger accepts every one. When the controller sees a jump in the building load, the car is cut within 6 seconds, and power comes back 1 kW at a time.
 
-The site is not safe to rely on yet. The Huawei meter at this house does not see the charger's power, so the controller thinks the house is exporting power while the car charges and gives the car more room than the supply has.
+Home 1 was linked to the smart meter of a different house for this test. So the meter readings had nothing to do with the charger, and the site limit test through the real meter could not work. The reaction time test used a made-up meter reading instead and passed. To finish commissioning, link the home to the meter of the house where the charger is installed and repeat the site limit test.
 
 | Area | Result |
 |---|---|
@@ -17,8 +17,8 @@ The site is not safe to rely on yet. The Huawei meter at this house does not see
 | Car follows a cut | Pass. 13 A to 5.8 A within 6 s of the reading. |
 | Power comes back after the load drops | Pass. 1 kW per 30 to 60 s, and the car follows each step within 6 s. |
 | Fallback when meter data is missing | Pass. The charger drops to the fallback floor as designed. |
-| House meter sees the charger | **Fail.** L1 and L2 read zero, and L3 does not rise when the car charges. |
-| Predictive check agrees with the live controller | Fails while the meter can't see the car, as expected. It correctly flagged the problem. |
+| House meter sees the charger | Not tested. The linked meter belongs to a different house. |
+| Predictive check agrees with the live controller | Failed, as expected with another house's meter. It correctly flagged that the numbers didn't add up. |
 
 Three software faults were found and fixed during the test. All three are live on the server.
 
@@ -36,9 +36,9 @@ Three software faults were found and fixed during the test. All three are live o
 
 The charger answered all 13 checks. DataTransfer was rejected, which is normal for this charger and not needed by SolGrid. The charger has 68 configuration keys and supports smart charging with up to 16 stack levels.
 
-### The house meter does not see the charger
+### The linked meter belongs to a different house
 
-While the car charged at 9.7 kW, the meter's reading hardly changed.
+While the car charged at 9.7 kW, the meter's reading hardly changed, because the meter is at another house.
 
 | Time | Car draws | Meter L1 | Meter L2 | Meter L3 | Meter total |
 |---|---|---|---|---|---|
@@ -46,11 +46,9 @@ While the car charged at 9.7 kW, the meter's reading hardly changed.
 | 07:40, car charging | 9.7 kW | 0.0 kW | 0.0 kW | 2.0 kW | 2.1 kW |
 | 07:45, car charging | 9.7 kW | 0.0 kW | 0.0 kW | 1.4 kW | 1.4 kW |
 
-A 3-phase car at 13 A should add about 3 kW to every phase. The controller works out building load as meter minus car, which gave minus 7.6 kW. So when the site limit was set to 12 kW, the controller believed there was 17.6 kW of room and never cut the car.
+The controller works out building load as meter minus car. With another house's meter this gave minus 7.6 kW, and at 08:35 minus 11.7 kW, when that house exported 1.4 kW while the car drew 10.3 kW. So when the site limit was set to 12 kW, the controller believed there was 17.6 kW of room and never cut the car. With the right meter, building load is never far below zero unless the house exports solar power.
 
 The predictive check caught this. It marked "Live limit is not above the predicted one" as Fail, because it wanted 9.1 kW while the live controller allowed 13.7 to 16.6 kW.
-
-Solar export does not explain it. L1 and L2 read zero whether the car was on or off.
 
 ### Reaction time
 
@@ -119,8 +117,8 @@ Each code fix has a test that fails without it. All 108 backend tests pass. Both
 
 ## What to do next
 
-1. **Fix the meter wiring on site.** The Huawei meter must sit between the grid and the charger, with a current clamp on each of the three phases. Until then the site limit gives no protection at this house.
-2. **Repeat the site limit test after the wiring fix.** Lower the site limit below the car's draw and check that the car is cut within one meter cycle. The Commissioning tab should show every check as Pass, including "Live limit is not above the predicted one".
+1. **Link home 1 to the right meter.** On the Site limit tab, choose the api_solar station and smart meter of the house where the charger is installed. Until then the site limit gives no protection to that house. The meter must sit between the grid and the charger, with a current clamp on each of the three phases.
+2. **Repeat the site limit test with the right meter.** Lower the site limit below the car's draw and check that the car is cut within one meter cycle. The Commissioning tab should show every check as Pass, including "Live limit is not above the predicted one".
 3. **Check the car's charge settings** if it should reach 11 kW. SolGrid is not limiting it.
 4. **Decide whether a session limit is wanted on this charger.** The 10 kW limit from 6 November was removed. It can be set again on the charger page.
 
