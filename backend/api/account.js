@@ -53,7 +53,7 @@ module.exports = function accountRoutes({ log }) {
     return sent.sent;
   }
 
-  // ------------------------------------------------------------- sign-up
+  // sign-up
 
   r.post('/signup', limits.signup, wrap(async (req, res) => {
     needsMail();
@@ -124,7 +124,7 @@ module.exports = function accountRoutes({ log }) {
     res.status(201).json({ token, expires_at: expires.toISOString(), installer: username, role: user.role, user });
   }));
 
-  // ------------------------------------------------------------- forgotten password
+  // forgotten password
 
   // Always the same answer, so it does not tell who has an account
   r.post('/password/forgot', limits.send, wrap(async (req, res) => {
@@ -159,7 +159,7 @@ module.exports = function accountRoutes({ log }) {
     res.json({ ok: true, username: match.username });
   }));
 
-  // ------------------------------------------------------------- signed in
+  // signed in
 
   r.post('/me/password', limits.change, requireUser, requirePerson, wrap(async (req, res) => {
     const current = String(req.body?.current || '');

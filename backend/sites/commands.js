@@ -34,8 +34,6 @@ const TAG_STATUSES = ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx
 const URL_SCHEMES = /^(https?|ftps?):\/\//;
 const DEFAULT_ID_TAG = 'GUEST';
 
-// ------------------------------------------------------------- helpers
-
 function intArg(req, name, dflt) {
   const v = req[name] ?? dflt;
   if (!Number.isInteger(v)) throw new CommandError(`${name} must be an integer`);
@@ -85,7 +83,7 @@ const activeSession = (ctx, chargerId) => {
 
 const iso = t => (t ? new Date(t).toISOString() : null);
 
-// ------------------------------------------------------------- read
+// read
 
 command('ocpp.overview', 'chargers.view', async ctx => {
   const points = ctx.hub.list([ctx.home.id]);
@@ -149,7 +147,7 @@ command('ocpp.trigger', 'chargers.view', async (ctx, req) => {
   return [expect(r, { Accepted: `{cp} will send its ${message} now` }, REFUSED), null];
 });
 
-// ------------------------------------------------------------- control
+// control
 
 async function start(ctx, id, connector, idTag) {
   const r = await send(ctx, id, 'RemoteStartTransaction', { connectorId: connector, idTag: idTag || DEFAULT_ID_TAG });
@@ -197,7 +195,7 @@ command('ocpp.reset', 'chargers.maintain', async (ctx, req) => {
   return [expect(r, { Accepted: `{cp} is restarting (${kind.toLowerCase()}). It reconnects in a minute or two.` }, REFUSED), null];
 }, { confirm: true });
 
-// ------------------------------------------------------------- charging limits
+// charging limits
 
 command('ocpp.schedule', 'chargers.view', async (ctx, req) => {
   const duration = Math.max(60, Math.min(86400, intArg(req, 'duration', 3600)));
@@ -287,7 +285,7 @@ command('ocpp.clear_limit', 'chargers.control', async (ctx, req) => {
   return [expect(r, { Accepted: `{cp} cleared its ${names[which]}` }, { Unknown: `had no ${names[which]} to clear` }), null];
 });
 
-// ------------------------------------------------------------- reservations
+// reservations
 
 async function reservations(ctx, id = '') {
   const chargerId = id ? find(ctx, id).id : null;
@@ -314,7 +312,7 @@ command('ocpp.reservations', 'chargers.view', async (ctx, req) => ['', { reserva
 command('ocpp.reserve', 'chargers.control', async (ctx, req) => [await reserve(ctx, cpArg(req), intArg(req, 'connector', 1), String(req.id_tag ?? '').trim(), intArg(req, 'minutes', 30)), null]);
 command('ocpp.cancel_reservation', 'chargers.control', async (ctx, req) => [await cancelReservation(ctx, cpArg(req), intArg(req, 'reservation_id', 0)), null]);
 
-// ------------------------------------------------------------- maintenance
+// maintenance
 
 command('ocpp.update_firmware', 'chargers.maintain', async (ctx, req) => {
   const location = String(req.location ?? '').trim();
@@ -389,7 +387,7 @@ command('ocpp.force_close', 'sessions.fix', async (ctx, req) => {
   return [`Session ${s.id} marked as completed in SolGrid (nothing was sent to the charger)`, null];
 }, { confirm: true });
 
-// ------------------------------------------------------------- CPMS data
+// CPMS data
 
 command('cpms.summary', 'chargers.view', async ctx => {
   const midnight = new Date(P.localMidnightIso(ctx.home.timezone));
@@ -476,7 +474,7 @@ command('cpms.server_log', 'chargers.view', async (ctx, req) => {
   return ['', { out: rows.reverse().map(r => `${iso(r.ts)} ${r.actor} ${r.action} ${JSON.stringify(r.detail)}`.slice(0, 200)), err: [] }];
 });
 
-// ------------------------------------------------------------- drivers
+// drivers
 // A driver acts only with the card on their account, never one the phone sends.
 
 function requireTag(ctx) {
@@ -546,7 +544,7 @@ command('driver.cancel_reservation', 'charge.own', async (ctx, req) => {
   return [await cancelReservation(ctx, cpArg(req), id), null];
 });
 
-// ------------------------------------------------------------- dispatch
+// dispatch
 
 // ctx: { user, home, hub, cardSync, publicUrl, ocppUrl }
 // Returns { status, body } with the reply shape { cmd, ok, msg, data }.

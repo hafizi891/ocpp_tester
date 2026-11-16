@@ -90,7 +90,7 @@ async function main() {
     defaultMaxKw: config.defaultChargerMaxKw,
   };
 
-  // ----------------------------------------------------------- HTTP
+  // HTTP
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy ? 1 : false);
@@ -134,13 +134,13 @@ async function main() {
   server.headersTimeout = 20_000;
   server.requestTimeout = 120_000;
 
-  // ----------------------------------------------------------- live updates
+  // live updates
   // destroyUpgrade off: engine.io would otherwise close OCPP upgrades still waiting on authentication
   const io = new Server(server, { serveClient: false, maxHttpBufferSize: 16 * 1024, destroyUpgrade: false });
   const live = attachLive(io, { hub, log });
   pending.on('changed', () => io.to('staff').emit('pending'));
 
-  // ----------------------------------------------------------- OCPP
+  // OCPP
   const ocppServer = new WebSocketServer({
     noServer: true,
     maxPayload: 64 * 1024,
@@ -174,7 +174,7 @@ async function main() {
       });
   });
 
-  // ----------------------------------------------------------- timers
+  // timers
   const timers = [
     setInterval(() => hub.heartbeat(), 30_000),
     setInterval(() => {
@@ -192,7 +192,7 @@ async function main() {
     if (!config.publicUrl.startsWith('https://')) log('WARNING: PUBLIC_URL is not https. Use plain HTTP only for local testing.');
   });
 
-  // ----------------------------------------------------------- shutdown
+  // shutdown
   let stopping = false;
   async function shutdown(signal) {
     if (stopping) return;

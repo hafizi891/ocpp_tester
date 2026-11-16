@@ -58,7 +58,7 @@ ul, ol { padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; border-radius: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* ---------------------------------------------------------------- text helpers */
+/* text helpers */
 .quiet { color: var(--text-2); }
 .hint { color: var(--text-3); font-size: 13px; }
 .tiny { color: var(--text-3); font-size: 12px; }
@@ -71,7 +71,7 @@ ul, ol { padding: 0; list-style: none; }
 .load-advanced summary:hover { color: var(--navy); }
 .load-advanced summary:active { color: var(--navy-deep); }
 
-/* ---------------------------------------------------------------- layout */
+/* layout */
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .stack-sm { display: flex; flex-direction: column; gap: 6px; }
 .stack-lg { display: flex; flex-direction: column; gap: 28px; }
@@ -138,7 +138,7 @@ td.row-actions > * + * { margin-left: 6px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .section-head .section-title { margin: 0; }
 
-/* ---------------------------------------------------------------- controls */
+/* controls */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 44px; padding: 0 16px; border-radius: var(--r-sm);
@@ -190,7 +190,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .tab:focus-visible { outline-offset: -2px; }
 .tab-on { color: var(--navy); border-bottom-color: var(--brand-red); font-weight: 500; }
 
-/* ---------------------------------------------------------------- states */
+/* states */
 .state { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .state-charging { color: var(--grid-text); }
@@ -214,7 +214,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .toast { max-width: 420px; padding: 12px 16px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--border); }
 .toast-error { border-color: var(--red); background: var(--red-dim); }
 
-/* ---------------------------------------------------------------- dialog */
+/* dialog */
 .dialog {
   width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0;
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md);
@@ -233,7 +233,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .join-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 14px; }
 .join-code-value { font-family: ui-monospace, Consolas, monospace; font-size: 15px; letter-spacing: .08em; padding: 2px 8px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); }
 
-/* ---------------------------------------------------------------- sign in */
+/* sign in */
 /* One card, centred on the plain page background */
 .signin { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: var(--bg); }
 .signin-panel { width: min(400px, 100%); display: flex; flex-direction: column; align-items: center; gap: 24px; }
@@ -249,7 +249,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .signin-foot { color: var(--text-3); }
 @media (max-width: 480px) { .signin-card { padding: 24px 20px; } }
 
-/* ---------------------------------------------------------------- fleet summary */
+/* fleet summary */
 .kpis { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .kpi { padding: 16px 18px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 4px; }
 .kpi dt { color: var(--text-2); font-size: 13px; font-weight: 500; }
@@ -260,7 +260,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .kpi-alert { border-color: #f5b5b9; background: var(--red-dim); }
 .kpi-alert .kpi-value { color: var(--red); }
 
-/* ---------------------------------------------------------------- fleet */
+/* fleet */
 /* Homes as cards in a grid: most homes have one charger, shown with its picture */
 .home-list { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .home-charger { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 10px; background: var(--raised); text-decoration: none; color: var(--text); min-height: 44px; }
@@ -281,7 +281,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .chip-name { font-weight: 500; }
 .chip-detail { grid-column: 1 / -1; font-size: 13px; color: var(--text-2); }
 
-/* ---------------------------------------------------------------- chargers */
+/* chargers */
 .charger-grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .charger-card-body, .charger-card-main { display: flex; flex-direction: column; gap: 14px; }
 /* A home's only charger: one wide card, picture beside the reading and the actions */
@@ -306,7 +306,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
 .toolbar .hint { flex: 1 1 320px; max-width: 72ch; }
 
-/* ---------------------------------------------------------------- tables, lists, figures */
+/* tables, lists, figures */
 /* relative: hidden screen-reader labels in the table stay inside the scroll box */
 .table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--border-soft); border-radius: var(--r-md); }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -354,7 +354,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .limit-label { font-weight: 500; font-family: var(--display); font-size: 16px; }
 .limit-on .limit-label, .limit-on .limit-value { color: var(--navy); }
 
-/* ---------------------------------------------------------------- OCPP log */
+/* OCPP log */
 .log { display: flex; flex-direction: column; border: 1px solid var(--border-soft); border-radius: var(--r-md); max-height: 520px; overflow-y: auto; }
 .log-row + .log-row { border-top: 1px solid var(--border-soft); }
 .log-line {
@@ -371,7 +371,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
   font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto;
 }
 
-/* ---------------------------------------------------------------- small screens */
+/* small screens */
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .sidebar {
@@ -404,7 +404,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
   .actions .btn { flex: 1; }
 }
 
-/* ---------------------------------------------------------------- charger, cable and car (ui.jsx ChargeFlow) */
+/* charger, cable and car (ui.jsx ChargeFlow) */
 .flow { width: 100%; max-width: 220px; height: auto; display: block; color: var(--text-3); }
 .flow-charger { fill: var(--surface); stroke: currentColor; stroke-width: 2; }
 .flow-screen { fill: var(--raised); stroke: currentColor; stroke-width: 1; }
@@ -439,7 +439,7 @@ input[type="checkbox"] { width: 20px; min-height: 20px; height: 20px; margin: 2p
 .charger-now.charger-now-row { flex-direction: row; align-items: center; justify-content: flex-start; gap: 20px 32px; flex-wrap: wrap; }
 .charger-now-row .flow { flex: 0 0 200px; }
 
-/* ---------------------------------------------------------------- settings on the charger (ChargerConfig.jsx) */
+/* settings on the charger (ChargerConfig.jsx) */
 .config-row { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--border-soft); }
 .panel-sub > .config-row:first-of-type { border-top: 0; }
 .config-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 320px; min-width: 0; }

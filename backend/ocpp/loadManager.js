@@ -47,7 +47,7 @@ const DEADBAND_KW = 0.2;
 const FLOOR_PROFILE_ID = 30;     // stack 1, no expiry: the safe floor
 const LIMIT_PROFILE_ID = 31;     // stack 2, expires: the live share
 
-// ------------------------------------------------------------- pure parts (tested on their own)
+// pure parts (tested on their own)
 
 // A charger's power at a moment: the last sample at or before it. An idle sample (session ended)
 // stays 0 kW until the next one, however old.
@@ -114,7 +114,7 @@ function step(target, old, carMinKw) {
   return Math.min(target, Math.max(old + UP_STEP_KW, carMinKw));
 }
 
-// ------------------------------------------------------------- payloads
+// payloads
 
 function maxPayload(id, stackLevel, kw, phases, durationS = null, now = new Date()) {
   const amps = Math.floor((Math.max(0, kw) * 1000 / (230 * phases) + 1e-8) * 10) / 10;
@@ -131,7 +131,7 @@ function maxPayload(id, stackLevel, kw, phases, durationS = null, now = new Date
   };
 }
 
-// ------------------------------------------------------------- controller
+// controller
 
 class LoadManager {
   constructor(hub, log = console.log, { intervalS = config.loadControlS, store = loadDb, auditFn = audit } = {}) {

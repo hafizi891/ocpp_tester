@@ -52,7 +52,7 @@ async function send({ to, subject, text }) {
   }
 }
 
-// ------------------------------------------------------------- messages
+// messages
 
 // Homeowners sign in to the EV Charging app; everyone else to the dashboard
 function whereToSignIn(role) {

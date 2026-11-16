@@ -17,7 +17,7 @@ const USERNAME = /^[A-Za-z0-9._-]{2,32}$/;
 module.exports = function adminRoutes(ctx) {
   const r = express.Router();
 
-  // ------------------------------------------------------------- users
+  // users
 
   async function homeList(value) {
     if (value === undefined) return undefined;
@@ -119,7 +119,7 @@ module.exports = function adminRoutes(ctx) {
     res.json({ ok: true });
   }));
 
-  // ------------------------------------------------------------- setup
+  // setup
 
   r.get('/setup', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
     res.json({
@@ -139,7 +139,7 @@ module.exports = function adminRoutes(ctx) {
     res.json({ sent: true, to });
   }));
 
-  // ------------------------------------------------------------- audit log
+  // audit log
 
   // Kinds of activity for the filter (action key prefixes)
   const AUDIT_KINDS = {

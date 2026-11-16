@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 
-// ------------------------------------------------------------- formatting
+// formatting
 
 export const fmtKw = kw => (kw == null ? '-' : `${Number(kw).toFixed(1)}`);
 export const fmtKwh = kwh => (kwh == null ? '-' : Number(kwh).toFixed(kwh >= 100 ? 0 : 2));
@@ -80,7 +80,7 @@ export function ChargeFlow({ state }) {
   );
 }
 
-// ------------------------------------------------------------- brand
+// brand
 
 // The sun rising over the grid; same drawing as public/icon.svg
 export function LogoMark({ size = 28 }) {
@@ -117,7 +117,7 @@ export function Icon({ name, size = 18 }) {
   );
 }
 
-// ------------------------------------------------------------- feedback
+// feedback
 
 const ToastContext = createContext(() => {});
 export const useToast = () => useContext(ToastContext);
@@ -182,7 +182,7 @@ export function Empty({ title, children }) {
   );
 }
 
-// ------------------------------------------------------------- dialog
+// dialog
 
 // Native <dialog>: focus is trapped and Escape closes it
 export function Dialog({ title, open, onClose, children, wide }) {
@@ -220,7 +220,7 @@ export function Confirm({ open, title, children, confirmLabel, danger, onConfirm
   );
 }
 
-// ------------------------------------------------------------- form fields
+// form fields
 
 export function Field({ label, hint, children }) {
   const id = useId();

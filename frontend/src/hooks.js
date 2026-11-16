@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { io } from 'socket.io-client';
 import { getSession } from './api';
 
-// ------------------------------------------------------------- live updates
+// live updates
 
 export const LiveContext = createContext(null);
 
@@ -35,7 +35,7 @@ export function useLiveEvent(event, handler) {
   }, [live?.socket, event]);
 }
 
-// ------------------------------------------------------------- data loading
+// data loading
 
 // { data, error, loading, reload, setData } for an async loader
 export function useResource(load, deps = []) {
@@ -57,7 +57,7 @@ export function useResource(load, deps = []) {
   return { ...state, reload, setData };
 }
 
-// ------------------------------------------------------------- hash routing
+// hash routing
 
 export function useRoute() {
   const [hash, setHash] = useState(() => window.location.hash || '#/');

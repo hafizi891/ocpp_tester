@@ -21,7 +21,7 @@ function codeMatches(row, code) {
 
 const expiry = () => new Date(Date.now() + CODE_MINUTES * 60_000);
 
-// ------------------------------------------------------------- sign-ups
+// sign-ups
 
 async function signup(username) {
   const { rows } = await pool.query('SELECT * FROM signups WHERE username = $1 AND expires_at > now()', [username]);
@@ -51,7 +51,7 @@ async function deleteSignup(username) {
   await pool.query('DELETE FROM signups WHERE username = $1', [username]);
 }
 
-// ------------------------------------------------------------- password resets
+// password resets
 
 async function resets(usernames) {
   if (!usernames.length) return [];
@@ -72,7 +72,7 @@ async function deleteReset(username) {
   await pool.query('DELETE FROM password_resets WHERE username = $1', [username]);
 }
 
-// ------------------------------------------------------------- both
+// both
 
 async function addAttempt(table, usernames) {
   if (!['signups', 'password_resets'].includes(table) || !usernames.length) return;

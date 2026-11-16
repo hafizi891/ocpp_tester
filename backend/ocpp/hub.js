@@ -63,7 +63,7 @@ class OcppHub extends EventEmitter {
     });
   }
 
-  // ------------------------------------------------------------- charger registry
+  // charger registry
 
   get(id) { return this.chargers.get(id) || null; }
 
@@ -109,7 +109,7 @@ class OcppHub extends EventEmitter {
     this.chargers.get(id)?.ws?.close(4001, reason);
   }
 
-  // ------------------------------------------------------------- connections
+  // connections
 
   // Checks the upgrade request. Returns the charger, or throws httpError(401/404).
   async authenticate(request, pathname) {
@@ -171,7 +171,7 @@ class OcppHub extends EventEmitter {
     }
   }
 
-  // ------------------------------------------------------------- inbound
+  // inbound
 
   async _handleFrame(charger, ws, raw) {
     if (charger.ws !== ws) return;
@@ -458,7 +458,7 @@ class OcppHub extends EventEmitter {
     return [...(this.active.get(chargerId)?.values() || [])];
   }
 
-  // ------------------------------------------------------------- outbound
+  // outbound
 
   // Queue a command. Commands for an offline charger wait up to CMD_PENDING_TTL_S, then fail.
   send(chargerId, action, payload = {}, { requestedBy = '', auto = false, waiter = null } = {}) {
@@ -626,7 +626,7 @@ class OcppHub extends EventEmitter {
     }
   }
 
-  // ------------------------------------------------------------- events
+  // events
 
   _logMessage(charger, direction, action, payload) {
     const msg = { ts: new Date().toISOString(), chargePointId: charger.id, homeId: charger.homeId, direction, action, payload };

@@ -28,8 +28,6 @@ module.exports = function homeRoutes(ctx) {
   const r = express.Router();
   const { hub } = ctx;
 
-  // ------------------------------------------------------------- helpers
-
   // The phases a charger is wired for: 1 or 3 (undefined: not given)
   function phasesParam(v) {
     if (v === undefined || v === null || v === '') return undefined;
@@ -77,7 +75,7 @@ module.exports = function homeRoutes(ctx) {
     return out;
   }
 
-  // ------------------------------------------------------------- homes
+  // homes
 
   r.get('/homes', wrap(async (req, res) => {
     res.json(await homes.list(homeScope(req.user)));
@@ -165,7 +163,7 @@ module.exports = function homeRoutes(ctx) {
     });
   }));
 
-  // ------------------------------------------------------------- chargers
+  // chargers
 
   r.get('/chargers', wrap(async (req, res) => {
     let scope = homeScope(req.user);
@@ -300,7 +298,7 @@ module.exports = function homeRoutes(ctx) {
     res.json(rows);
   }));
 
-  // ------------------------------------------------------------- sessions and energy
+  // sessions and energy
 
   r.get('/sessions', wrap(async (req, res) => {
     let scope = homeScope(req.user);
@@ -372,7 +370,7 @@ module.exports = function homeRoutes(ctx) {
     res.json({ timezone: home.timezone, tariffPerKwh: home.tariffPerKwh, days: await sessionsDb.daily(home.id, home.timezone, days, ownTag(req.user) || null) });
   }));
 
-  // ------------------------------------------------------------- RFID cards
+  // RFID cards
 
   r.get('/homes/:homeId/id-tags', requirePermission('cards.view'), wrap(async (req, res) => {
     res.json(await tags.list((await loadHome(req)).id));
@@ -402,7 +400,7 @@ module.exports = function homeRoutes(ctx) {
     res.json({ ok: true });
   }));
 
-  // ------------------------------------------------------------- car profiles
+  // car profiles
 
   function carBody(b) {
     const name = optionalString(b.name, 60, 'name');
@@ -462,7 +460,7 @@ module.exports = function homeRoutes(ctx) {
     res.json(result);
   }));
 
-  // ------------------------------------------------------------- site load management
+  // site load management
 
   r.get('/homes/:homeId/load', requirePermission('load.view'), wrap(async (req, res) => {
     res.json({ ...ctx.load.get((await loadHome(req)).id), feed: ctx.feed.status() });
