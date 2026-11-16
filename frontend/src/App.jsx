@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getSession, signIn, signOut, refreshUser } from './api';
+import { api, getSession, signIn, signOut, refreshUser } from './api';
 import { LiveContext, useLiveSocket, useRoute } from './hooks';
-import { Field, Icon, LogoMark, ToastHost, Wordmark } from './ui';
+import { Dialog, Field, Icon, LogoMark, ToastHost, Wordmark, useAction } from './ui';
 import Fleet from './pages/Fleet';
 import Home from './pages/Home';
 import Charger from './pages/Charger';
@@ -55,12 +55,50 @@ function SignIn({ onSignedIn }) {
   );
 }
 
+// Any signed-in person, the admin included; other sign-ins end, this one stays
+function ChangePassword({ open, onClose }) {
+  const [current, setCurrent] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [run, busy] = useAction();
+  const mismatch = again && again !== password;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (mismatch) return;
+    const r = await run(() => api('/me/password', { method: 'POST', body: { current, password } }), 'Password changed. Other sign-ins have ended.');
+    if (r) { setCurrent(''); setPassword(''); setAgain(''); onClose(); }
+  }
+
+  return (
+    <Dialog title="Change password" open={open} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <Field label="Current password">
+          {id => <input id={id} type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} required />}
+        </Field>
+        <Field label="New password" hint="At least 10 characters">
+          {id => <input id={id} type="password" autoComplete="new-password" minLength={10} value={password} onChange={e => setPassword(e.target.value)} required />}
+        </Field>
+        <Field label="New password again">
+          {id => <input id={id} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} required aria-invalid={mismatch || undefined} />}
+        </Field>
+        {mismatch && <p className="form-error" role="alert">The two new passwords are different.</p>}
+        <div className="actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={busy || mismatch}>{busy ? 'Saving…' : 'Change password'}</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 const LIVE_LABEL = { connected: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' };
 
 function Shell({ session, onSignOut, liveState, children }) {
   const { parts } = useRoute();
   const user = session.user;
   const staff = !isHomeowner(user);
+  const [changing, setChanging] = useState(false);
   const links = [
     ...(can(user, 'operations.view') ? [
       { href: '#/', label: 'Overview', icon: 'fleet', on: !parts[0] },
@@ -90,9 +128,11 @@ function Shell({ session, onSignOut, liveState, children }) {
             <span className="avatar" aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
             <span className="who-name">{user.username}<span className="who-role">{user.roleLabel || user.role}</span></span>
           </div>
+          {!user.apiKey && <button className="btn btn-small side-signout" onClick={() => setChanging(true)}>Change password</button>}
           <button className="btn btn-small side-signout" onClick={onSignOut}>Sign out</button>
         </div>
       </aside>
+      <ChangePassword open={changing} onClose={() => setChanging(false)} />
       <main className="page">{children}</main>
     </div>
   );
