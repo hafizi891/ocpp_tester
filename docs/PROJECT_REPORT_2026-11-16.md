@@ -101,7 +101,7 @@ Faults found and fixed:
 2. An old 14.5 A session limit from 6 November was re-sent on every boot and held the car at 13 A. Cleared.
 3. The charger's firmware reports its limit in watts for one phase only, so "Check current limit" showed a third of the real figure. SolGrid now asks in amps and works out kW (`0dc0450`).
 
-The car itself stopped at about 14 A per phase (9.8 to 10.3 kW), even when the charger allowed 26.8 A. SolGrid is not limiting it.
+The car, a Proton e.MAS 7 rated for 16 A per phase (11 kW), stopped at about 14 A per phase (9.8 to 10.3 kW), even when the charger allowed 26.8 A. SolGrid is not limiting it; the cause is in the car or the charger's own settings.
 
 ### 16 November: change password
 
@@ -120,7 +120,7 @@ A **Change password** button was added to the sidebar of the web app, for every 
 2. **Change the admin password** with the new button. The current one has been shared in a chat.
 3. **Meter report with the car's limit:** a CSV of every meter reading with the car's current limit next to it. Asked for, not built yet. Load history does not store the raw meter values today, so this starts from the day it is built.
 4. **Decide on a session limit** for the home 1 charger. The old one was removed.
-5. **Check the car's charge settings** if it should reach 11 kW.
+5. **Find what holds the car at 14 A.** The Proton e.MAS 7 takes 16 A per phase, 11 kW. Check the car's AC current setting, then the charger's installer app.
 6. **Set up Firebase** to turn on push notifications.
 7. **Test on hardware:** what the charger does when the server is offline for a long time, and offline card charging.
 8. **Technicians approving new chargers from the app** has been discussed but not built.

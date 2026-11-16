@@ -4,7 +4,7 @@ Written 16 November 2026. For each command in SolGrid: what SolGrid sends, what 
 
 ## Three things to know first
 
-**A limit is a ceiling, not a target.** SolGrid tells the charger the most current it may offer. The car takes whatever it wants up to that. On 13 November the car stopped at about 14 A per phase (9.8 to 10.3 kW) even when 26.8 A was allowed, and it always stayed about 1 A under any lower limit.
+**A limit is a ceiling, not a target.** SolGrid tells the charger the most current it may offer. The car takes whatever it wants up to that. On 13 November the car, a Proton e.MAS 7 rated for 16 A per phase (11 kW), stopped at about 14 A per phase (9.8 to 10.3 kW) even when 26.8 A was allowed, and it always stayed about 1 A under any lower limit.
 
 **The lowest limit wins.** A charger can hold several limits at once: its safety maximum, a session limit, the site limit's floor and its live limit. The charger applies the lowest one.
 

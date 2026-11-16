@@ -95,7 +95,15 @@ A house load that switches on just after a meter reading is seen 3 minutes later
 
 ### The car's maximum
 
-The car charged at about 14 A per phase, 9.8 to 10.3 kW, even when the charger allowed 26.8 A, 18.5 kW. All limits SolGrid sends were above 14 A, so the car itself is holding the current. Likely reasons are battery level, battery temperature, or a current setting in the car.
+The car is a Proton e.MAS 7. Its on-board charger takes up to 16 A per phase, 11 kW on three phases.
+
+It charged at about 14 A per phase, 9.8 to 10.3 kW, even when the charger allowed 26.8 A, 18.5 kW. At 08:30 the charger measured 13.9 A on L1 and 14.3 A on L2 and L3, at about 242 V. The current stayed flat for over 10 minutes, so this was not the slow drop a car makes as the battery fills. All limits SolGrid sends were above 14 A, and the charger's own DefaultCurrentLimit is off (-1). The charger's temperature sensors read 45 to 52 °C, which is not high enough to slow a charger.
+
+So something outside SolGrid holds the car about 2 A under its 16 A. Things to check, in this order:
+
+1. The car's AC charging current setting on its screen or in its app.
+2. A maximum current set in the charger's installer app, which SolGrid cannot see.
+3. The same car on another charger. If it reaches 16 A there, the cause is this charger.
 
 The limit is a ceiling, not a target. The car takes whatever it wants up to the limit.
 
@@ -119,7 +127,7 @@ Each code fix has a test that fails without it. All 108 backend tests pass. Both
 
 1. **Link home 1 to the right meter.** On the Site limit tab, choose the api_solar station and smart meter of the house where the charger is installed. Until then the site limit gives no protection to that house. The meter must sit between the grid and the charger, with a current clamp on each of the three phases.
 2. **Repeat the site limit test with the right meter.** Lower the site limit below the car's draw and check that the car is cut within one meter cycle. The Commissioning tab should show every check as Pass, including "Live limit is not above the predicted one".
-3. **Check the car's charge settings** if it should reach 11 kW. SolGrid is not limiting it.
+3. **Find what holds the car at 14 A.** The e.MAS 7 takes 16 A, 11 kW. Check the car's AC current setting, then the charger's installer app. SolGrid is not limiting it.
 4. **Decide whether a session limit is wanted on this charger.** The 10 kW limit from 6 November was removed. It can be set again on the charger page.
 
 ## Rollback
