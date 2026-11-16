@@ -125,6 +125,7 @@ API file is a function that takes `ctx` and returns an Express router.
 | `ocpp/planService.js` | Applies a car profile or plan to a charger and records it |
 | `ocpp/loadManager.js` | The site limit controller, one per home |
 | `ocpp/predictive.js` | The predictive check, shadow mode, never sends anything |
+| `ocpp/commissioning.js` | Commissioning checks: every OCPP command with a verdict, then the load balancing checks |
 | `ocpp/apiSolar.js` | Reads smart meters and meter history from api_solar |
 | `ocpp/cardSync.js` | Keeps each charger's local card list equal to the home's list |
 | `ocpp/goals.js`, `ocpp/tariffs.js` | Charging goals worker; tariff capture and per-reading pricing |
@@ -169,7 +170,7 @@ IDs (10 and 5 per IP), and nginx rate-limits `/ocpp/` to 30 connections a minute
 | Heartbeat, StatusNotification | Updates last-seen and connector status; emits `charger` |
 | Authorize | Resolves the card: the home's card list, a homeowner's own card, or any card when the home has "any card can start charging"; database trouble answers Accepted so charging at home never blocks |
 | StartTransaction | Creates the session row, captures the home's tariff, records a 0 kW power sample, emits `session` |
-| MeterValues | Updates the charger's live meter and the session's energy and cost; emits `power` (timestamped) for the load manager |
+| MeterValues | Updates the charger's live meter and the session's energy and cost; emits `power` (timestamped) for the load manager. A reading under 0.1 kW with no session open counts as idle, like StopTransaction, so it never goes stale |
 | StopTransaction | Closes the session with its energy and cost; records an idle 0 kW sample; emits `session` |
 | DataTransfer, DiagnosticsStatusNotification, FirmwareStatusNotification | Logged; answered as accepted or ignored as OCPP allows |
 
@@ -438,6 +439,8 @@ already installed).
 | `GET /homes/:id/load`, `GET /homes/:id/load/history` | load.view; history as CSV with `?format=csv`, one row per charger per round (see TEST_PLAN.md) |
 | `POST /homes/:id/load`, `GET`, `POST`, `DELETE /homes/:id/load/keys...`, `GET /api-solar/stations` | load.manage |
 | `POST /homes/:id/load/reading` | load.reading (staff or a meter key) |
+| `POST /chargers/:id/commissioning` | chargers.maintain; commissioning step 1, every OCPP command with its reply and a verdict |
+| `GET /homes/:id/load/check` | load.view; commissioning step 2, pass, warn or fail for each load balancing check with the numbers behind it |
 
 **Site commands** (`api/sites.js`): `GET /sites` and `POST /sites/:serial/commands` with
 `{ cmd, ... }`. `sites/commands.js` holds about forty named commands, each with its permission:
@@ -445,6 +448,10 @@ already installed).
 (summary, tags, car profiles, server log) and `driver.*` (the homeowner's own status, start, stop,
 history, reservations). The charger page and the phone app use this bus rather than one route
 per action.
+
+`ocpp.schedule` (Check current limit) asks the charger for its composite schedule in amps and
+works out kW from the charger's phases: amps x 230 x phases. Asked in watts, the X-Miles firmware
+(v1.1.8) converts as if it had one phase, so it reports a third of the real limit.
 
 **Homeowner features** (`api/homeowner.js`, `api/chargingGoals.js`): charging plans, inbox and
 preferences, charging goals, tariff, push devices. Permissions `profiles.view`, `profiles.apply`,
