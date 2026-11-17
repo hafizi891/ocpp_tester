@@ -42,6 +42,7 @@ const SENTENCES = {
   'user.card_removed': () => 'Removed their charging card',
   'setup.test_email_sent': d => `Sent a test email to ${d.to}`,
   'setup.test_email_failed': d => `Test email to ${d.to} failed: ${d.error}`,
+  'setup.meter_test_tools': d => (d.on ? 'Showed the meter testing tools' : 'Hid the meter testing tools'),
   'home.created': d => `Added home ${d.name}${d.leeNumber ? ` (Lee ${d.leeNumber})` : ''}`,
   'home.updated': d => `Changed home settings: ${settings(d)}`,
   'home.removed': d => `Removed home ${d.name}`,

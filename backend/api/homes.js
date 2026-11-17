@@ -11,7 +11,7 @@ const tags       = require('../db/tags');
 const profiles   = require('../db/profiles');
 const users      = require('../db/users');
 const ocppDb     = require('../db/ocpp');
-const { audit }  = require('../db/misc');
+const { audit, getSetting }  = require('../db/misc');
 const P          = require('../ocpp/profiles');
 const { applyLimit } = require('../ocpp/limits');
 const { applyPlan } = require('../ocpp/planService');
@@ -463,7 +463,8 @@ module.exports = function homeRoutes(ctx) {
   // site load management
 
   r.get('/homes/:homeId/load', requirePermission('load.view'), wrap(async (req, res) => {
-    res.json({ ...ctx.load.get((await loadHome(req)).id), feed: ctx.feed.status() });
+    const home = await loadHome(req);
+    res.json({ ...ctx.load.get(home.id), feed: ctx.feed.status(), meterTestTools: await getSetting('meter_test_tools', false) === true });
   }));
 
   r.get('/homes/:homeId/load/history', requirePermission('load.view'), wrap(async (req, res) => {

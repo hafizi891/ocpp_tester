@@ -5,7 +5,7 @@
 const express = require('express');
 const users   = require('../db/users');
 const homes   = require('../db/homes');
-const { audit, auditList } = require('../db/misc');
+const { audit, auditList, getSetting, setSetting } = require('../db/misc');
 const { hashPassword, newPassword } = require('../auth/crypto');
 const { requirePermission, requirePerson, homeScope, assertHome } = require('../auth/access');
 const { ROLES, ROLE_LABELS, canManageRole } = require('../auth/permissions');
@@ -126,7 +126,17 @@ module.exports = function adminRoutes(ctx) {
       publicUrl: ctx.publicUrl,
       ocppUrl: ctx.ocppUrl,
       mail: mail.status(),
+      meterTestTools: await getSetting('meter_test_tools', false) === true,
     });
+  }));
+
+  // Meter keys and typed-in readings on the Site limit tab: off by default, they are for testing
+  r.patch('/setup', requirePermission('setup.manage'), requirePerson, wrap(async (req, res) => {
+    const on = req.body?.meterTestTools;
+    if (typeof on !== 'boolean') throw httpError(400, 'meterTestTools must be true or false');
+    await setSetting('meter_test_tools', on);
+    await audit(req.user.username, 'setup.meter_test_tools', { on });
+    res.json({ meterTestTools: on });
   }));
 
   // Proves the SMTP settings work; goes to the address given or the signed-in person's own

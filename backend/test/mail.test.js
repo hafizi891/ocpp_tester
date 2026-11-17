@@ -94,6 +94,21 @@ test('setup shows the SMTP settings without the password, and sends a test email
   assert.equal((await srv.api('POST', '/api/setup/test-email', { to: 'x@example.com' }, staff)).status, 403);
 });
 
+test('meter testing tools are hidden until an admin turns them on in setup', async () => {
+  const load = async () => (await srv.api('GET', `/api/homes/${home.id}/load`, undefined, admin)).data.meterTestTools;
+  assert.equal((await srv.api('GET', '/api/setup', undefined, admin)).data.meterTestTools, false);
+  assert.equal(await load(), false);
+
+  assert.equal((await srv.api('PATCH', '/api/setup', { meterTestTools: 'yes' }, admin)).status, 400);
+  const on = await srv.api('PATCH', '/api/setup', { meterTestTools: true }, admin);
+  assert.equal(on.status, 200, JSON.stringify(on.data));
+  assert.equal((await srv.api('GET', '/api/setup', undefined, admin)).data.meterTestTools, true);
+  assert.equal(await load(), true);
+
+  const staff = await srv.login('farid', (await srv.api('POST', '/api/users/farid/password', undefined, admin)).data.password);
+  assert.equal((await srv.api('PATCH', '/api/setup', { meterTestTools: false }, staff)).status, 403);
+});
+
 test('when the mail server is down the account is still made and the error is reported', async () => {
   await new Promise(resolve => sink.server.close(resolve));
   const r = await srv.api('POST', '/api/users', { username: 'offline', role: 'viewer', email: 'offline@example.com' }, admin);

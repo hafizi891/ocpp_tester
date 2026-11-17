@@ -25,6 +25,16 @@ export default function Setup({ user }) {
         <p className="hint">In each charger's OCPP settings: this server URL, the charger's ID as username, and its password from the charger's page (Security Profile 2).</p>
       </section>
 
+      <section className="panel" aria-labelledby="h-testing">
+        <h2 id="h-testing" className="section-title">Testing tools</h2>
+        <label className="check">
+          <input type="checkbox" checked={s.meterTestTools} disabled={busy}
+            onChange={e => { const on = e.target.checked; run(() => api('/setup', { method: 'PATCH', body: { meterTestTools: on } }), on ? 'Meter testing tools shown' : 'Meter testing tools hidden').then(r => r && setup.setData(d => ({ ...d, ...r }))); }} />
+          <span>Show meter keys and typed-in meter readings on the Site limit tab</span>
+        </label>
+        <p className="hint">For commissioning and tests. Meter keys already made keep working while this is off.</p>
+      </section>
+
       <section className="panel" aria-labelledby="h-email">
         <h2 id="h-email" className="section-title">Email</h2>
         {s.mail?.configured ? (

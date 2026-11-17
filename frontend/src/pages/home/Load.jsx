@@ -393,10 +393,10 @@ export default function Load({ home, user }) {
       {admin && (
         <section className="panel" aria-labelledby="h-readings">
           <h2 id="h-readings" className="section-title">Building meter readings</h2>
-          <p className="hint">The site limit needs the home's total grid import every few minutes. It can come from any of these.</p>
+          <p className="hint">The site limit needs the home's total grid import every few minutes.{load.data.meterTestTools ? ' It can come from any of these.' : ''}</p>
           <SmartMeter home={home} v={v} setF={setF} feed={load.data.feed} feedStatus={status.feed} onSave={save} busy={busy} />
-          <MeterKeys home={home} />
-          {config.enabled && (
+          {load.data.meterTestTools && <MeterKeys home={home} />}
+          {load.data.meterTestTools && config.enabled && (
             <form className="panel-sub" onSubmit={sendReading}>
               <h3>Typed in (for testing)</h3>
               <div className="inline-form">
