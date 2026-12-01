@@ -1,0 +1,71 @@
+# CPMS on one server, behind the host's nginx (ports 80 and 443, see nginx/cpms.conf):
+#   https://DOMAIN/          dashboard and API
+#   wss://DOMAIN/ocpp/<id>   chargers
+# The containers listen on 127.0.0.1 only, so nothing but nginx can reach them.
+# Start: cp .env.example .env, fill it in, then docker compose up -d --build
+
+name: cpms
+
+services:
+  cpms:
+    # Built here, or on another PC and loaded (docker load), then started with --no-build
+    image: solgrid-cpms:latest
+    build:
+      context: ..
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CPMS_LOCAL_PORT:-3001}:3001"
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+      TRUST_PROXY: "true"
+      DATABASE_URL: postgres://cpms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/cpms
+      BOOTSTRAP_ADMIN: ${BOOTSTRAP_ADMIN:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Optional outgoing email; empty SMTP_HOST = off
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Optional: smart meter readings through the company's api_solar (Huawei FusionSolar); empty URL = off
+      API_SOLAR_URL: ${API_SOLAR_URL:-}
+      API_SOLAR_EMAIL: ${API_SOLAR_EMAIL:-}
+      API_SOLAR_PASSWORD: ${API_SOLAR_PASSWORD:-}
+      API_SOLAR_POLL_S: ${API_SOLAR_POLL_S:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cpms
+      POSTGRES_USER: cpms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cpms -d cpms"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Every night: database dump, 14 days kept in ./backups
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    volumes:
+      - ./backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:

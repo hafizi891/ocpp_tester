@@ -1,18 +1,10 @@
 {
-  "name": "CPMS — EV Charger",
-  "short_name": "CPMS",
-  "description": "EV Charge Point Management System",
+  "name": "SolGrid",
+  "short_name": "SolGrid",
+  "description": "Solar-aware EV charging for every home",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#f0f0f0",
-  "theme_color": "#ff682c",
-  "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ]
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

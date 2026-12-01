@@ -1,46 +1,78 @@
-﻿import { io } from 'socket.io-client';
-import { API_URL } from './config';
+// REST client and the signed-in session. The token lives in localStorage until it expires
+// (the server ends it after SESSION_HOURS); a 401 from any call signs the user out.
 
-const ORIGIN = API_URL;
+const KEY = 'cpms-session';
 
-export const socket = io(ORIGIN, { autoConnect: false });
-
-async function request(path, options) {
-  const res = await fetch(`${ORIGIN}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-  });
-  if (!res.ok) throw new Error(`API ${path} -> ${res.status}`);
-  return res.json();
+export function getSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (s && new Date(s.expiresAt) > new Date()) return s;
+  } catch { /* storage blocked or corrupt */ }
+  return null;
 }
 
-const get = path => request(path);
-const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
+function setSession(s) {
+  try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* private mode */ }
+}
 
-export const fetchStats = () => get('/api/stats');
-export const fetchChargers = () => get('/api/chargers');
-export const fetchSessions = () => get('/api/sessions');
-export const fetchHourly = () => get('/api/energy/hourly');
-export const fetchOcppConfig = () => get('/api/ocpp/config');
-export const fetchOcppArchitecture = () => get('/api/ocpp/architecture');
-export const fetchOcppChargePoints = () => get('/api/ocpp/charge-points');
-export const fetchOcppMessages = () => get('/api/ocpp/messages');
-export const fetchOcppCommands = () => get('/api/ocpp/commands');
-export const sendOcppCommand = (chargePointId, action, payload) => (
-  post(`/api/ocpp/charge-points/${encodeURIComponent(chargePointId)}/commands`, { action, payload })
-);
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
-export const forceCloseSession = (id) => post(`/api/sessions/${id}/force-close`, {});
+export async function api(path, { method = 'GET', body } = {}) {
+  const session = getSession();
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(session ? { Authorization: `Bearer ${session.token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the server. Check your connection.');
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (res.status === 401 && path !== '/login') {
+    setSession(null);
+    window.dispatchEvent(new Event('cpms:signed-out'));
+    throw new ApiError(401, 'Your session ended. Sign in again.');
+  }
+  if (!res.ok) throw new ApiError(res.status, data?.error || `Server error ${res.status}`);
+  return data;
+}
 
-export const fetchCarProfiles  = () => get('/api/car-profiles');
-export const createCarProfile  = (p) => post('/api/car-profiles', p);
-export const updateCarProfile  = (id, p) => request(`/api/car-profiles/${id}`, { method: 'PUT', body: JSON.stringify(p) });
-export const deleteCarProfile  = (id) => request(`/api/car-profiles/${id}`, { method: 'DELETE' });
-export const applyCarProfile   = (id) => post(`/api/car-profiles/${id}/apply`, {});
+export async function signIn(username, password) {
+  const r = await api('/login', { method: 'POST', body: { username, password } });
+  const s = { token: r.token, expiresAt: r.expires_at, user: r.user };
+  setSession(s);
+  return s;
+}
 
-export const fetchLogs = (lines = 80) => get(`/api/logs?lines=${lines}`);
-export const fetchSolarConfig = () => get('/api/solar/config');
-export const fetchSolarStatus = () => get('/api/solar/status');
-export const saveSolarConfig  = (cfg) => post('/api/solar/config', cfg);
-export const setSolarManual   = (kw)  => post('/api/solar/manual', { kw });
-export const clearSolarLimit  = ()    => post('/api/solar/clear', {});
+// The account as the server sees it now (role and permissions can change while signed in)
+export async function refreshUser() {
+  const s = getSession();
+  if (!s) return null;
+  const { user } = await api('/me');
+  const next = { ...s, user };
+  setSession(next);
+  return next;
+}
+
+export async function signOut() {
+  try { await api('/logout', { method: 'POST' }); } catch { /* already gone */ }
+  setSession(null);
+}
+
+// App command on a home (the same commands the phone apps use)
+export async function siteCommand(home, body) {
+  const r = await api(`/sites/${encodeURIComponent(home.code)}/commands`, { method: 'POST', body });
+  if (r && r.ok === false) throw new ApiError(400, r.msg || 'The command failed');
+  return r;
+}
