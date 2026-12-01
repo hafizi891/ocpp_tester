@@ -72,7 +72,8 @@ const A_ID = 'E1W125K100042', B_ID = 'E1W125K100057', P_ID = 'E1W125K100099';
       await page.waitForLoadState('networkidle');
       if (opts.wait) await opts.wait(page);
       await sleep(opts.settle || 1200);
-      if (opts.dialog) { await page.getByRole('button', { name: opts.dialog, exact: true }).click(); await sleep(600); await page.locator('dialog[open]').screenshot({ path: path.join(OUT, `${name}.png`) }); }
+      if (opts.open) { await page.getByRole('button', { name: opts.open }).click(); await sleep(1500); await page.locator(opts.part).screenshot({ path: path.join(OUT, `${name}.png`) }); }
+      else if (opts.dialog) { await page.getByRole('button', { name: opts.dialog, exact: true }).click(); await sleep(600); await page.locator('dialog[open]').screenshot({ path: path.join(OUT, `${name}.png`) }); }
       else await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: !opts.viewportOnly });
       console.log('  shot', name);
       await page.close();
@@ -92,6 +93,7 @@ const A_ID = 'E1W125K100042', B_ID = 'E1W125K100057', P_ID = 'E1W125K100099';
     await shoot(staff, 'home-cards', `#/homes/${A.id}/cards`);
     await shoot(staff, 'home-profiles', `#/homes/${A.id}/profiles`);
     await shoot(staff, 'home-site-limit', `#/homes/${A.id}/load`, { wait: p => p.getByText('Predictive check').waitFor({ timeout: 20000 }).catch(() => {}), settle: 2500 });
+    await shoot(staff, 'home-control-history', `#/homes/${A.id}/load`, { wait: p => p.getByText('Predictive check').waitFor({ timeout: 20000 }).catch(() => {}), open: 'Show control history', part: '#load-history' });
     await shoot(staff, 'home-activity', `#/homes/${A.id}/activity`);
     await shoot(staff, 'edit-home', `#/homes/${A.id}`, { dialog: 'Edit home', wait: p => p.getByRole('heading', { name: 'Taman Melati 12' }).waitFor() });
     await shoot(staff, 'charger', `#/chargers/${A_ID}`, { wait: p => p.getByText('Settings on the charger').waitFor({ timeout: 20000 }).catch(() => {}), settle: 2500 });

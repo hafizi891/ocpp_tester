@@ -165,6 +165,20 @@ test('a failed reduction prevents another charger from increasing', async t => {
   assert.equal(c1.payload.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0].limit, 0);
 });
 
+test('a charger ignoring its limit has its extra draw taken from the other cars', async t => {
+  const { manager, h, calls } = fixture(t, 2);
+  h.cfg.siteLimitKw = 20;
+  for (const id of ['C0', 'C1']) h.applied.set(id, { kw: 4, expiresAt: Date.now() + 60_000, changedAt: Date.now() - 60_000 });
+  manager.recordPower({ homeId: 1, id: 'C0', at: Date.now() - 500, kw: 16 });
+  manager.recordPower({ homeId: 1, id: 'C1', at: Date.now() - 500, kw: 4 });
+  h.readings = [{ at: Date.now(), totalKw: 25, kw: 5 }];
+  await manager.tick(1);
+  assert.equal(h.status.spareKw, 1);  // 20 limit - 5 building - 2 cushion - 12 over
+  assert.ok(h.status.alerts.some(a => a.code === 'not following' && a.chargerId === 'C0'));
+  const c1 = calls.findLast(c => c.id === 'C1' && c.payload.csChargingProfiles?.chargingProfileId === LIMIT_PROFILE_ID);
+  assert.equal(c1.payload.csChargingProfiles.chargingSchedule.chargingSchedulePeriod[0].limit, 0);
+});
+
 test('rapid rounds cannot repeatedly add 1 kW inside one control interval', async t => {
   const { manager, h } = fixture(t);
   h.readings = [{ at: Date.now(), totalKw: 5, kw: 5 }];

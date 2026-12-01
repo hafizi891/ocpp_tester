@@ -488,6 +488,26 @@ test('activity filters: type, person, text and time, searched in the database', 
   assert.equal((await srv.api('GET', '/api/audit?from=yesterday', undefined, admin)).status, 400);
 });
 
+test('activity pages with "before": every entry once, newest first, and the count matches', async () => {
+  const get = async q => (await srv.api('GET', `/api/audit?homeId=${homeA.id}&${q}`, undefined, admin)).data;
+  const all = await get('limit=1000');
+  assert.ok(all.length > 4, 'enough entries to page');
+  const seen = [];
+  let page = await get('limit=3');
+  while (page.length) {
+    seen.push(...page);
+    page = await get(`limit=3&before=${page.at(-1).id}`);
+  }
+  assert.deepEqual(seen.map(a => a.id), all.map(a => a.id));
+  const { total } = (await srv.api('GET', `/api/audit/count?homeId=${homeA.id}`, undefined, admin)).data;
+  assert.equal(total, all.length);
+  assert.equal((await srv.api('GET', '/api/audit?before=abc', undefined, admin)).status, 400);
+  // Numbered pages: offset walks the same list
+  const second = await get('limit=3&offset=3');
+  assert.deepEqual(second.map(a => a.id), all.slice(3, 6).map(a => a.id));
+  assert.equal((await srv.api('GET', '/api/audit?offset=-1', undefined, admin)).status, 400);
+});
+
 test('ocpp.schedule asks in amps and works out watts from the charger\'s phases', async () => {
   const srv = await startServer();
   try {

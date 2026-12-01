@@ -72,6 +72,19 @@ export function useRoute() {
 
 export const go = path => { window.location.hash = path; };
 
+// Width of an SVG chart's box, so it is drawn in real pixels; pass the setter as the svg's ref
+export function usePlotWidth() {
+  const [node, setNode] = useState(null);
+  const [width, setWidth] = useState(600);
+  useEffect(() => {
+    if (!node) return;
+    const observer = new ResizeObserver(entries => setWidth(Math.max(240, entries[0].contentRect.width)));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return [setNode, width];
+}
+
 // Re-render every interval so relative times ("3 min ago") stay current
 export function useTick(ms = 30_000) {
   const [, set] = useState(0);

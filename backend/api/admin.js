@@ -5,7 +5,7 @@
 const express = require('express');
 const users   = require('../db/users');
 const homes   = require('../db/homes');
-const { audit, auditList, getSetting, setSetting } = require('../db/misc');
+const { audit, auditList, auditCount, getSetting, setSetting } = require('../db/misc');
 const { hashPassword, newPassword } = require('../auth/crypto');
 const { requirePermission, requirePerson, homeScope, assertHome } = require('../auth/access');
 const { ROLES, ROLE_LABELS, canManageRole } = require('../auth/permissions');
@@ -171,7 +171,8 @@ module.exports = function adminRoutes(ctx) {
     return new Date(t).toISOString();
   };
 
-  r.get('/audit', requirePermission('audit.view'), wrap(async (req, res) => {
+  // The same filters for the list and its count, from the query string
+  function auditQuery(req) {
     let scope = homeScope(req.user);
     if (req.query.homeId) {
       const id = intParam(req.query.homeId, 'homeId');
@@ -180,14 +181,22 @@ module.exports = function adminRoutes(ctx) {
     }
     const kind = req.query.kind ? String(req.query.kind) : null;
     if (kind && !AUDIT_KINDS[kind]) throw httpError(400, `kind: one of ${Object.keys(AUDIT_KINDS).join(', ')}`);
-    res.json(await auditList({
-      homeIds: scope, limit: Number(req.query.limit) || 200,
+    return {
+      homeIds: scope,
       prefixes: kind ? AUDIT_KINDS[kind] : null,
       actor: req.query.actor ? String(req.query.actor).slice(0, 64) : null,
       from: time(req.query.from, 'from'),
       to: time(req.query.to, 'to'),
       q: req.query.q ? String(req.query.q).trim().slice(0, 80) || null : null,
-    }));
+    };
+  }
+  r.get('/audit', requirePermission('audit.view'), wrap(async (req, res) => {
+    const before = req.query.before ? intParam(req.query.before, 'before') : null;
+    const offset = req.query.offset === undefined || req.query.offset === '0' ? 0 : intParam(req.query.offset, 'offset');
+    res.json(await auditList({ ...auditQuery(req), limit: Number(req.query.limit) || 200, before, offset }));
+  }));
+  r.get('/audit/count', requirePermission('audit.view'), wrap(async (req, res) => {
+    res.json({ total: await auditCount(auditQuery(req)) });
   }));
 
   return r;

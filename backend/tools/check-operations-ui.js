@@ -62,7 +62,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright-c
     await page.screenshot({ path: path.join(os.tmpdir(), 'solgrid-operations-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 375, height: 900 });
     await page.screenshot({ path: path.join(os.tmpdir(), 'solgrid-operations-mobile.png'), fullPage: true });
-    await page.getByRole('link', { name: 'Offline 1 View chargers', exact: false }).click();
+    await page.getByRole('link', { name: 'Offline 1 Not connected to SolGrid', exact: false }).click();
     await page.getByRole('heading', { name: 'All chargers', exact: true }).waitFor();
     assert.equal(await page.getByLabel('Charger state', { exact: true }).inputValue(), 'offline');
     await page.getByRole('link', { name: 'CHECK-2', exact: true }).waitFor();

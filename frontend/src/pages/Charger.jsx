@@ -103,7 +103,7 @@ function ChargerSettings({ c, onChanged }) {
       <div className="panel-sub">
         <div className="actions-left">
           <button className="btn" onClick={() => setAskPassword(true)}>New charger password</button>
-          <button className="btn btn-ghost" onClick={() => setRemoving(true)}>Remove charger</button>
+          <button className="btn btn-ghost btn-remove" onClick={() => setRemoving(true)}>Remove charger</button>
         </div>
       </div>
 

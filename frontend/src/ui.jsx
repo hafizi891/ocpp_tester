@@ -40,7 +40,7 @@ export function chargerState(c) {
   const plug = c.connectors?.[1]?.status;
   if (plug === 'Preparing') return { key: 'ready', label: 'Car plugged in', detail: 'waiting to start' };
   if (plug === 'Finishing') return { key: 'ready', label: 'Finished', detail: 'unplug the car' };
-  if (plug === 'Unavailable') return { key: 'idle', label: 'Out of service', detail: '' };
+  if (plug === 'Unavailable') return { key: 'idle', label: 'Turned off', detail: 'switched off on purpose' };
   return { key: 'idle', label: 'Available', detail: '' };
 }
 
@@ -49,8 +49,8 @@ export function StateMark({ state }) {
 }
 
 // Charger, cable and car, drawn for the charger's state (chargerState().key). Energy moves along the
-// cable and the battery fills only while it is really charging: the motion is the signal, so nothing
-// else on the page moves. Decorative: the state is always also written next to it (StateMark).
+// cable only while it is really charging: the motion is the signal, so nothing else on the page loops.
+// The battery is an outline only: SolGrid does not know the car's charge level, so it never shows one. Decorative: the state is always also written next to it (StateMark).
 export function ChargeFlow({ state }) {
   const k = state.key;
   const car = k === 'charging' || k === 'ready';
@@ -73,7 +73,6 @@ export function ChargeFlow({ state }) {
         <g className="flow-battery">
           <rect x="149" y="3" width="24" height="11" rx="2" className="flow-battery-shell" />
           <rect x="173" y="6" width="2.5" height="5" rx="1" className="flow-battery-shell" />
-          <rect x="151" y="5" width="20" height="7" rx="1" className="flow-battery-fill" />
         </g>
       )}
     </svg>
@@ -86,7 +85,7 @@ export function ChargeFlow({ state }) {
 export function LogoMark({ size = 28 }) {
   return (
     <svg className="logo-mark" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
-      <rect width="100" height="100" rx="24" fill="var(--brand-red)" />
+      <rect width="100" height="100" rx="24" fill="var(--brand)" />
       <path d="M24 60 A26 26 0 0 1 76 60 Z" fill="#fff" />
       <g stroke="#fff" strokeWidth="7" strokeLinecap="round">
         <path d="M18 70 H82" />

@@ -14,6 +14,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright-c
     const login = await srv.api('POST', '/api/login', { username: 'boss', password: 'boss-password-123' });
     assert.equal(login.status, 200);
     const token = login.data.token;
+    // Typed-in meter readings are hidden until an admin turns on the meter test tools (Setup)
+    assert.equal((await srv.api('PATCH', '/api/setup', { meterTestTools: true }, token)).status, 200);
     const home = (await srv.api('POST', '/api/homes', { name: 'Load control check' }, token)).data;
     const charger = (await srv.api('POST', '/api/chargers', { id: 'UI-1', homeId: home.id, maxKw: 22, phases: 3 }, token)).data;
     sim = new SimCharger({ url: srv.ocppUrl, id: 'UI-1', password: charger.password });

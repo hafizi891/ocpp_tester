@@ -459,7 +459,14 @@ class LoadManager {
       const applied = h.applied.get(c.id);
       return sum + Math.max(h.floorRates.get(c.id) ?? c.maxKw, applied?.expiresAt > Date.now() ? applied.kw : 0);
     }, 0);
-    spareKw = Math.max(0, spareKw - reserveKw);
+    // A charger drawing above the limit it accepted 30 s ago uses power the other cars cannot have
+    const limitOf = c => { const a = h.applied.get(c.id); return a?.expiresAt > Date.now() ? a.kw : h.floorRates.get(c.id) ?? 0; };
+    const powerOf = c => kwAt(h.power.get(c.id) || [], Date.now(), h.cfg.chargerStaleAfterS * 1000);
+    const overKw = c => {
+      const old = h.applied.get(c.id), currentKw = powerOf(c);
+      return old && Date.now() - old.changedAt > 30_000 && currentKw != null && currentKw > limitOf(c) + 0.5 ? currentKw - limitOf(c) : 0;
+    };
+    spareKw = Math.max(0, spareKw - reserveKw - online.reduce((sum, c) => sum + overKw(c), 0));
     // Session order breaks ties; waitSince rotates cars only when their minimums cannot all fit.
     const startedAt = c => Math.min(...this.hub.activeSessions(c.id).map(s => new Date(s.startedAt).getTime()));
     const cars = online.filter(c => this.hub.activeSessions(c.id).length)
@@ -474,16 +481,15 @@ class LoadManager {
     const chargers = [];
     for (const c of online) {
       const car = cars.find(x => x.id === c.id);
-      const old = h.applied.get(c.id);
-      const oldKw = old?.expiresAt > Date.now() ? old.kw : h.floorRates.get(c.id) ?? 0;
+      const oldKw = limitOf(c);
       const target = plan[c.id] ?? 0;
       const allowRise = !alerts.some(a => a.code === 'command') &&
         Date.now() - (h.lastIncrease.get(c.id) || 0) >= this.intervalS * 1000;
       const kw = step(target, oldKw, car?.minKw ?? 0);
       const payload = maxPayload(LIMIT_PROFILE_ID, 2, allowRise ? kw : Math.min(target, oldKw), phasesOf(c), this.intervalS * 3);
       const requestedKw = this._payloadKw(payload);
-      const currentKw = kwAt(h.power.get(c.id) || [], Date.now(), h.cfg.chargerStaleAfterS * 1000);
-      if (old && Date.now() - old.changedAt > 30_000 && currentKw != null && currentKw > oldKw + 0.5) {
+      const currentKw = powerOf(c);
+      if (overKw(c)) {
         alerts.push({ code: 'not following', chargerId: c.id, message: `${c.id} is drawing ${round(currentKw)} kW above its accepted ${round(oldKw)} kW limit` });
       }
       chargers.push({ id: c.id, name: c.name || c.id, requestedKw, payload, oldKw, currentKw,

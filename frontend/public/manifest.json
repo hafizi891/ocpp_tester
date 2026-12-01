@@ -4,7 +4,7 @@
   "description": "Solar-aware EV charging for every home",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#182a5e",
-  "theme_color": "#182a5e",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

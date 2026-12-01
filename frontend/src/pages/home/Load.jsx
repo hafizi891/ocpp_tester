@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
-import { useResource } from '../../hooks';
+import { usePlotWidth, useResource } from '../../hooks';
 import { ErrorBox, Field, fmtAgo, fmtDateTime, fmtKw, Loading, useAction, useToast } from '../../ui';
 import { can } from '../../perm';
 
@@ -162,14 +162,85 @@ function Alerts({ alerts }) {
   </ul>;
 }
 
+// The limit each charger accepted in every control round, against the power it measured then:
+// the measured line staying under the limit line is the charger and car following SolGrid
+function LimitChart({ rounds }) {
+  const [plotRef, width] = usePlotWidth();
+  const [picked, setPicked] = useState('');
+  const [hover, setHover] = useState(null);
+  const ids = [...new Set(rounds.flatMap(r => (r.status.chargers || []).map(c => c.id)))];
+  const id = ids.includes(picked) ? picked : ids[0];
+  const points = rounds.slice().reverse()
+    .map(r => ({ at: Date.parse(r.at), c: (r.status.chargers || []).find(c => c.id === id) }))
+    .filter(p => p.c && (p.c.limitKw != null || p.c.nowKw != null));
+  if (!points.length) return null;
+
+  const H = 230, L = 48, R = 16, T = 16, B = 196;
+  const max = Math.max(1, ...points.flatMap(p => [p.c.limitKw ?? 0, p.c.nowKw ?? 0])) * 1.1;
+  const start = points[0].at, end = Math.max(start + 1, points.at(-1).at);
+  const x = at => L + (at - start) / (end - start) * (width - L - R);
+  const y = kw => B - kw / max * (B - T);
+  // Each value holds until the next round; a missing value breaks the line
+  const path = key => {
+    let d = '', open = false;
+    points.forEach((p, i) => {
+      const kw = p.c[key];
+      if (kw == null) { open = false; return; }
+      const nextAt = points[i + 1]?.at ?? p.at;
+      d += `${open ? 'L' : 'M'}${x(p.at)},${y(kw)} ${key === 'limitKw' ? `L${x(nextAt)},${y(kw)} ` : ''}`;
+      open = true;
+    });
+    return d;
+  };
+  const over = points.filter(p => p.c.nowKw != null && p.c.limitKw != null && p.c.nowKw > p.c.limitKw + 0.5).length;
+  const onMove = e => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const at = start + (e.clientX - box.left - L) / (width - L - R) * (end - start);
+    setHover(points.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)));
+  };
+  const clock = at => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+  return <div className="limit-chart">
+    <div className="panel-head">
+      <h3>Limit and measured power</h3>
+      {ids.length > 1 && <Field label="Charger">{fid => <select id={fid} value={id} onChange={e => setPicked(e.target.value)}>{ids.map(i => <option key={i}>{i}</option>)}</select>}</Field>}
+    </div>
+    <ul className="chart-legend" aria-hidden="true">
+      <li><span className="swatch swatch-limit" />Limit accepted by the charger</li>
+      <li><span className="swatch swatch-measured" />Measured charger power</li>
+    </ul>
+    <svg ref={plotRef} className="ops-line-chart limit-plot" viewBox={`0 0 ${width} ${H}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}
+      role="img" aria-label={`${id}: accepted limit and measured power over ${points.length} control rounds; ${over ? `above the limit in ${over}` : 'never above the limit'}`}>
+      {[0, 0.5, 1].map(n => <g key={n}><line x1={L} x2={width - R} y1={y(max * n)} y2={y(max * n)} className="ops-axis" /><text x={L - 8} y={y(max * n) + 4} textAnchor="end">{fmtKw(max * n)}</text></g>)}
+      <text x={L} y={T - 4}>kW</text>
+      <path d={path('limitKw')} className="limit-line" />
+      <path d={path('nowKw')} className="measured-line" />
+      <text x={L} y={H - 8}>{clock(start)}</text><text x={width - R} y={H - 8} textAnchor="end">{clock(end)}</text>
+      {hover && <g className="chart-hover">
+        <line x1={x(hover.at)} x2={x(hover.at)} y1={T} y2={B} />
+        {hover.c.limitKw != null && <circle cx={x(hover.at)} cy={y(hover.c.limitKw)} r="5" className="limit-dot" />}
+        {hover.c.nowKw != null && <circle cx={x(hover.at)} cy={y(hover.c.nowKw)} r="5" className="measured-dot" />}
+      </g>}
+    </svg>
+    <p className="hint" aria-live="polite">{hover
+      ? `${fmtDateTime(new Date(hover.at).toISOString())}: limit ${hover.c.limitKw == null ? 'none' : `${fmtKw(hover.c.limitKw)} kW`}, measured ${hover.c.nowKw == null ? 'no reading' : `${fmtKw(hover.c.nowKw)} kW`}`
+      : over ? `Measured power was above the limit in ${over} of ${points.length} rounds: the charger or car did not follow.` : 'Measured power stayed at or under the limit in every round. A gap means no reading.'}</p>
+    <details className="ops-data"><summary>View the numbers ({points.length})</summary><div className="table-wrap"><table className="table">
+      <thead><tr><th scope="col">Time</th><th scope="col" className="num">Limit kW</th><th scope="col" className="num">Measured kW</th></tr></thead>
+      <tbody>{points.slice().reverse().map(p => <tr key={p.at}><td>{fmtDateTime(new Date(p.at).toISOString())}</td><td className="num">{p.c.limitKw == null ? '-' : fmtKw(p.c.limitKw)}</td><td className="num">{p.c.nowKw == null ? '-' : fmtKw(p.c.nowKw)}</td></tr>)}</tbody>
+    </table></div></details>
+  </div>;
+}
+
 function History({ home }) {
-  const history = useResource(() => api(`/homes/${home.id}/load/history?limit=100`), [home.id]);
+  const history = useResource(() => api(`/homes/${home.id}/load/history?limit=240`), [home.id]);
   return <section className="panel" aria-label="Load control history">
     <div className="panel-head"><h2>Control history</h2><button className="btn btn-small" disabled={history.loading} onClick={history.reload}>Refresh history</button></div>
-    <p className="hint">Latest 100 rounds. Records are kept for 14 days. Limits shown here were accepted by the charger; measured power is checked separately.</p>
+    <p className="hint">Latest 240 rounds. Records are kept for 14 days. Limits shown here were accepted by the charger.</p>
     {history.error && <ErrorBox error={history.error} retry={history.reload} />}
     {!history.data && history.loading && <Loading what="control history" />}
     {history.data?.length === 0 && <p className="quiet">No control rounds recorded yet.</p>}
+    {history.data?.length > 0 && <LimitChart rounds={history.data} />}
     {history.data?.length > 0 && <div className="table-wrap"><table className="table">
       <caption className="sr-only">Recent load control rounds</caption>
       <thead><tr><th scope="col">Time</th><th scope="col">Mode</th><th scope="col" className="num">Available kW</th><th scope="col">Warnings</th></tr></thead>

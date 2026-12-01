@@ -1,6 +1,8 @@
 # SolGrid load management
 
-Updated 8 November 2026 (Asia/Kuala_Lumpur).
+Updated 30 November 2026 (Asia/Kuala_Lumpur).
+
+Requirements for charger-only homes: [BRS — SolGrid CPMS](https://claude.ai/artifact/47cB3YuUg6jQhfX79dFfjR) and [BRS — SolGrid PWA](https://claude.ai/artifact/Q4s8cGwA24hkezTMYU97n2).
 
 This note describes the standalone server in `C:\Users\hafiz\Desktop\solgrid_standalone`. It supersedes the earlier load-controller shortcuts for this repository. It does not describe the older Raspberry Pi CPMS or the separate EV Charger CPMS build.
 
@@ -9,7 +11,7 @@ This note describes the standalone server in `C:\Users\hafiz\Desktop\solgrid_sta
 | Area | Implemented behaviour |
 |---|---|
 | Charger replies | Floor and live profiles count as accepted only after an OCPP `Accepted` response. Rejections and timeouts create warnings and retry on later rounds. |
-| Actual consumption | Fresh measured consumption more than 0.5 kW above the accepted limit after 30 seconds creates a warning and blocks increases. Acceptance alone does not prove physical enforcement. |
+| Actual consumption | Fresh measured consumption more than 0.5 kW above the accepted limit after 30 seconds creates a critical "not following" alert and blocks increases. Since 30 November 2026 that extra draw is also taken out of the budget the other chargers share, so the site stays under its limit. With one charger per home there is no one to take it from: the alert is the only response, and the session is not stopped automatically. Acceptance alone does not prove physical enforcement. |
 | Allocation transfers | Reductions finish before increases. Another charger waits while the reduced charger's last measured consumption remains above the new limit. Offline chargers retain a reservation for their last unexpired limit or floor; an unknown floor reserves the configured charger maximum. |
 | Historical EV power | Timestamped OCPP power samples are matched at or before the building meter's own timestamp. A sample after that time is never used. Old or missing history selects fallback. Batched and out-of-order OCPP power samples are supported. |
 | Persistence | `load_runtime` stores one hour of recent readings, power samples, accepted allocations, fallback rates, waiting priorities and pending cleanup. `load_history` stores control rounds for 14 days. Runtime snapshots are saved each completed round and on graceful shutdown. A hard crash can lose samples since the last snapshot. |
@@ -27,7 +29,7 @@ This note describes the standalone server in `C:\Users\hafiz\Desktop\solgrid_sta
 background at meter time = grid import - EV power at the same time
 cushion = max(configured minimum, largest observed rise over the delay horizon)
 available = max(0, site limit - estimated background - cushion)
-online budget = max(0, available - offline charger reservations)
+online budget = max(0, available - offline charger reservations - draw above accepted limits)
 ```
 
 The cushion horizon is at least five minutes and grows with the latest reading's age. Negative grid import represents export. With no usable reading, the configured fallback is used instead. Fallback is a commissioned allowance; the software cannot infer that it is suitable for every possible building load.

@@ -74,6 +74,10 @@ At 08:17:20 a normal reading was posted and power came back step by step.
 
 The car always stays about 1 A under the limit.
 
+![Limit sent by SolGrid and the current the car drew](images/limit-follow-2026-11-13.svg)
+
+The blue line is every limit SolGrid sent, taken from the server's command log. The orange points are the car's current from the readings above; the charger's own meter data for that day has since been pruned. Regenerate with `node backend/tools/chart-limit-follow.js`.
+
 ### Reaction time in normal use
 
 These numbers come from the settings and the measurements above.

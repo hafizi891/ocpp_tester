@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useResource } from '../hooks';
 import { Empty, ErrorBox, Field, fmtDateTime, Loading } from '../ui';
@@ -121,8 +121,10 @@ const KINDS = [
 const NO_FILTER = { kind: '', actor: '', from: '', to: '', q: '' };
 
 // Filters go to the server, so they search the whole log, not only the latest entries
+const PAGE = 50;
+
 function query({ kind, actor, from, to, q }, homeId) {
-  const p = new URLSearchParams({ limit: '300' });
+  const p = new URLSearchParams();
   if (homeId) p.set('homeId', homeId);
   if (kind) p.set('kind', kind);
   if (actor.trim()) p.set('actor', actor.trim());
@@ -131,6 +133,25 @@ function query({ kind, actor, from, to, q }, homeId) {
   if (to) { const end = new Date(`${to}T00:00`); end.setDate(end.getDate() + 1); p.set('to', end.toISOString()); }
   if (q.trim()) p.set('q', q.trim());
   return p.toString();
+}
+
+// Page numbers: the first, the last, and two either side of the current one; gaps shown as "…"
+function pageList(page, pages) {
+  const keep = new Set([1, pages]);
+  for (let n = page - 2; n <= page + 2; n++) if (n >= 1 && n <= pages) keep.add(n);
+  const out = [];
+  [...keep].sort((a, b) => a - b).forEach((n, i, all) => { if (i && n - all[i - 1] > 1) out.push(`gap${n}`); out.push(n); });
+  return out;
+}
+
+function Pager({ page, pages, go }) {
+  return <nav className="pager" aria-label="Activity pages">
+    <button type="button" className="btn btn-small" disabled={page === 1} onClick={() => go(page - 1)}>Previous</button>
+    {pageList(page, pages).map(n => (typeof n === 'string'
+      ? <span key={n} className="pager-gap" aria-hidden="true">…</span>
+      : <button key={n} type="button" className={`pager-num${n === page ? ' pager-on' : ''}`} aria-current={n === page ? 'page' : undefined} aria-label={`Page ${n}`} onClick={() => go(n)}>{n}</button>))}
+    <button type="button" className="btn btn-small" disabled={page === pages} onClick={() => go(page + 1)}>Next</button>
+  </nav>;
 }
 
 export default function Activity({ homeId, embedded }) {
@@ -142,7 +163,16 @@ export default function Activity({ homeId, embedded }) {
     return () => clearTimeout(t);
   }, [search]);
   const qs = query(filter, homeId);
-  const rows = useResource(() => api(`/audit?${qs}`), [qs]);
+  // Numbered pages of 50; a new filter starts again at page 1
+  const [at, setAt] = useState({ qs, page: 1 });
+  if (at.qs !== qs) setAt({ qs, page: 1 });
+  const page = at.qs === qs ? at.page : 1;
+  const rows = useResource(() => api(`/audit?${qs}&limit=${PAGE}&offset=${(page - 1) * PAGE}`), [qs, page]);
+  const total = useResource(() => api(`/audit/count?${qs}`), [qs]);
+  const shown = rows.data;
+  const pages = total.data ? Math.max(1, Math.ceil(total.data.total / PAGE)) : null;
+  const top = useRef(null);
+  const go = n => { setAt({ qs, page: n }); top.current?.scrollIntoView({ block: 'start' }); };
   const [actors, setActors] = useState([]);
   useEffect(() => {
     if (rows.data?.length) setActors(a => [...new Set([...a, ...rows.data.map(r => r.actor).filter(Boolean)])].sort());
@@ -173,19 +203,21 @@ export default function Activity({ homeId, embedded }) {
   const body = (() => {
     if (rows.error && !rows.data) return <ErrorBox error={rows.error} retry={rows.reload} />;
     if (!rows.data) return <Loading what="activity" />;
-    if (!rows.data.length) {
+    if (!shown.length) {
       return filtered
         ? <Empty title="Nothing matches these filters">Widen the dates, or clear the filters.</Empty>
         : <Empty title="Nothing recorded yet">Sign-ins, changes and commands appear here.</Empty>;
     }
     return (
       <>
-        <p className="tiny">{rows.data.length === 300 ? 'The latest 300 matching entries. Narrow the filters to see older ones.' : `${rows.data.length} entr${rows.data.length === 1 ? 'y' : 'ies'}`}</p>
-        <div className="table-wrap">
+        <p className="tiny" aria-live="polite">{total.data
+          ? `${((page - 1) * PAGE + 1).toLocaleString('en-MY')} to ${((page - 1) * PAGE + shown.length).toLocaleString('en-MY')} of ${total.data.total.toLocaleString('en-MY')} entries`
+          : `${shown.length} entries`}</p>
+        <div className="table-wrap" ref={top}>
           <table className="table">
             <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What happened</th></tr></thead>
             <tbody>
-              {rows.data.map(r => (
+              {shown.map(r => (
                 <tr key={r.id}>
                   <td>{fmtDateTime(r.ts)}</td>
                   <td>{r.actor || 'system'}</td>
@@ -195,6 +227,8 @@ export default function Activity({ homeId, embedded }) {
             </tbody>
           </table>
         </div>
+        {rows.error && <ErrorBox error={rows.error} retry={rows.reload} />}
+        {pages > 1 && <Pager page={page} pages={pages} go={go} />}
       </>
     );
   })();

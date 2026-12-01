@@ -461,8 +461,15 @@ preferences, charging goals, tariff, push devices. Permissions `profiles.view`, 
 `POST /operations/alerts/:id` (alerts.manage).
 
 **Admin** (`api/admin.js`): `GET`, `POST`, `PATCH`, `DELETE /users...`, `POST /users/:name/password`
-(who may manage whom is in `canManageRole`), `GET /roles`, `GET /audit` (audit.view), `GET /setup`
-and `POST /setup/test-email` (setup.manage).
+(who may manage whom is in `canManageRole`), `GET /roles`, `GET /audit` and `GET /audit/count`
+(audit.view), `GET /setup`, `PATCH /setup` (the meter test tools switch) and `POST /setup/test-email`
+(setup.manage).
+
+`GET /audit` takes the Activity filters (`homeId`, `kind`, `actor`, `from`, `to`, `q`) and returns
+entries newest first, `limit` at a time (default 200, at most 1000). It pages one of two ways:
+`offset` (numbered pages; the Activity page shows 50 per page) or `before=<entry id>` (the entries
+older than that one). `GET /audit/count` takes the same filters and returns `{ total }`, so the page
+can say "51 to 100 of 1,240 entries".
 
 `GET /api/health` needs no login and returns `{ ok, chargersOnline }`; Docker's health check
 uses it.
@@ -583,16 +590,22 @@ localhost only), `postgres` (volume `pg_data`) and `backup` (a nightly `pg_dump`
 `BACKUP_KEEP_DAYS` days in `deploy/backups`). nginx on the host terminates TLS and proxies `/` and
 `/ocpp/` to 3001 (`deploy/nginx/cpms.conf`). Settings come from `deploy/.env`.
 
-Deploying a change, the way it was done on 10 and 11 November 2026:
+Deploying a change. Since 27 November 2026 the image is built on a PC and kept in Google Artifact
+Registry (`asia-southeast1-docker.pkg.dev/solartestbed/solgrid/solgrid-cpms`), so the small server
+never builds:
 
-1. `git archive` the commit to the server; `docker build -t solgrid-cpms:<tag> .` there.
-2. `docker tag solgrid-cpms:latest solgrid-cpms:pre-<tag>` for rollback; `pg_dump` the database
-   when the change has a migration.
-3. Check no car is charging (`sessions.status = 'charging'`), then
-   `docker tag solgrid-cpms:<tag> solgrid-cpms:latest` and `docker compose up -d --no-build cpms`.
+1. On the PC: `docker build --platform linux/amd64 -t <registry>/solgrid-cpms:<tag> .` and
+   `docker push` it. Use a new tag (the date) each time; old tags stay as fallbacks.
+2. On the server (VM `ocpp-prod`), in the compose folder: `./backup.sh`, then
+   `docker tag solgrid-cpms:latest solgrid-cpms:before-<tag>` for rollback.
+3. Check no car is charging (`sessions.status = 'charging'`), then `docker pull` the new tag,
+   `docker tag` it as `solgrid-cpms:latest` and run `docker compose up -d --no-build cpms`.
 4. Wait for the health check, confirm `chargersOnline` returns to its previous value and the log
-   shows the migration applied.
-5. Roll back by retagging `pre-<tag>` as `latest` and running the same compose command.
+   shows any migration applied.
+5. Roll back by retagging `before-<tag>` as `latest` and running the same compose command.
+
+Building on the server (`git archive` the commit there, `docker build`) still works, but a server
+with about 1 GB of memory can run out of memory during the dashboard build.
 
 ### Development
 
@@ -611,15 +624,17 @@ The dashboard dev server proxies `/api` to the backend. `npm run build` in `fron
 server on a fresh database (`test/helpers.js`), so a PostgreSQL that can create databases must be
 reachable: `TEST_DATABASE_ADMIN_URL`, default `postgres://cpms:cpms@127.0.0.1:5433/postgres`. The
 suites: server (API, chargers, sessions), signup, mail, pending chargers, card sync, load, load
-reliability, predictive, operations, homeowner, goals. About 100 tests, 3 to 4 minutes.
+reliability, predictive, operations, homeowner, goals. 110 tests, 3 to 4 minutes.
 
 `tools/sim-charger.js` is the charger used by the tests: it connects, boots, starts and stops
 sessions, sends MeterValues with a chosen timestamp, and answers server calls with overridable
 replies.
 
-Browser checks need Playwright from another project: `tools/check-load-ui.js`,
-`tools/check-operations-ui.js` and `tools/shoot-web-guide.js` (retakes the guide's screenshots),
-run with `PLAYWRIGHT_MODULE_PATH` pointing to `playwright-core`.
+Browser checks: `tools/check-load-ui.js`, `tools/check-operations-ui.js` and
+`tools/shoot-web-guide.js` (retakes the guide's screenshots). `playwright-core` is a dev dependency
+of the backend, so `node tools/check-load-ui.js` works after `npm install` and
+`npx playwright-core install chromium`. `PLAYWRIGHT_MODULE_PATH` and `CHROMIUM_PATH` still override
+the module and the browser.
 
 ### Shell tools
 
