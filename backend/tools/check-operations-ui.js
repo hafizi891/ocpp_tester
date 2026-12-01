@@ -38,20 +38,27 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright-c
     await page.addInitScript(s => localStorage.setItem('cpms-session', JSON.stringify(s)), { token, user: login.user, expiresAt: login.expires_at });
     await page.goto(srv.base);
     await page.getByRole('heading', { name: 'Operations overview', exact: true }).waitFor();
+    await page.getByText('Homes right now', { exact: true }).waitFor();
+    // The charger graph and meter live on each home's Energy tab, not on the overview
+    assert.equal(await page.getByLabel('Charger for graph and meter', { exact: true }).count(), 0);
+    await page.goto(`${srv.base}/#/homes/${home.id}/energy`);
     await page.getByRole('img', { name: /CHECK-1 measured power/ }).waitFor();
-    assert.ok(await page.locator('.ops-energy-bar').count() > 0);
     assert.equal(await page.getByRole('meter').count(), 3);
     await page.getByRole('button', { name: '6 h', exact: true }).click();
     await page.getByRole('button', { name: '24 h', exact: true }).click();
     await page.getByRole('button', { name: '1 h', exact: true }).click();
     await page.locator('summary').filter({ hasText: 'View power readings' }).click();
     await until(async () => await page.locator('.ops-data tbody tr').count() > 1);
-    await page.locator('summary').filter({ hasText: 'View daily energy' }).focus();
-    await page.keyboard.press('Enter');
     await page.getByLabel('Charger for graph and meter', { exact: true }).selectOption('CHECK-2');
     await page.getByText('No recorded power readings in this period', { exact: true }).waitFor();
     await page.getByLabel('Charger for graph and meter', { exact: true }).selectOption('CHECK-1');
     await page.getByRole('img', { name: /CHECK-1 measured power/ }).waitFor();
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `Home energy overflow at ${width}`);
+    }
+    await page.goto(srv.base);
+    await page.getByText('Homes right now', { exact: true }).waitFor();
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `Overview overflow at ${width}`);
@@ -95,9 +102,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright-c
     await page.getByText('Operations unavailable for browser check', { exact: true }).waitFor();
     await page.unroute('**/api/operations');
     await page.getByRole('button', { name: /Try again|Retry/ }).click();
-    await page.getByRole('img', { name: /CHECK-1 measured power/ }).waitFor();
+    await page.getByText('Homes right now', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
-    console.log('PASS: overview, real recorded graphs, three phase meters, graph ranges/data/empty state, charger filters and KPI links, acknowledge/assign/severity/recovery filters, homes navigation, API retry, keyboard focus and 375/768/1440 px overflow; no browser errors.');
+    console.log('PASS: overview without charger graphs; home Energy tab with real recorded graph, three phase meters, graph ranges/data/empty state, charger filters and KPI links, acknowledge/assign/severity/recovery filters, homes navigation, API retry, keyboard focus and 375/768/1440 px overflow; no browser errors.');
     console.log(`Screenshots: ${path.join(os.tmpdir(), 'solgrid-operations-desktop.png')} and ${path.join(os.tmpdir(), 'solgrid-operations-mobile.png')}`);
   } finally { await browser?.close(); await sim?.close(); await srv.stop(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useResource } from '../../hooks';
 import { Empty, ErrorBox, fmtKwh, fmtRm, Loading } from '../../ui';
+import { can } from '../../perm';
+import ChargerPower from './ChargerPower';
 
 // Energy charged per day: answers "how much did we charge, and roughly what did it cost?"
 function DayBars({ days, span }) {
@@ -81,6 +83,7 @@ export default function Energy({ home, user }) {
             ? <Empty title={`No charging in the last ${span} days`} />
             : <DayBars days={days} span={span} />}
       </div>
+      {can(user, 'operations.view') && <ChargerPower home={home} />}
     </section>
   );
 }

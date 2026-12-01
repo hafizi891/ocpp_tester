@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { usePlotWidth, useResource, useRoute } from '../hooks';
+import { useResource, useRoute } from '../hooks';
 import { can } from '../perm';
-import { ChargeFlow, chargerState, Empty, ErrorBox, Field, fmtAgo, fmtDateTime, fmtDuration, fmtKw, fmtKwh, Loading, StateMark, useAction } from '../ui';
+import { ChargeFlow, chargerState, Empty, ErrorBox, Field, fmtAgo, fmtDuration, fmtKw, fmtKwh, Loading, StateMark, useAction } from '../ui';
 
 const STATES = { available: 'Available', charging: 'Charging', paused: 'Paused', occupied: 'Plugged in', unavailable: 'Turned off', faulted: 'Faulted', offline: 'Offline' };
 // What each state means, from the charger's own OCPP status (backend/operations.js category)
@@ -68,92 +68,10 @@ function HomesNow({ data }) {
     {list.length > FIRST && <div><button type="button" className="btn" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length} homes`}</button></div>}
   </section>;
 }
-const time = (at, zone) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: zone });
 
 
 function State({ state }) {
   return <span className={`ops-state ops-state-${state}`}>{STATES[state] || state}</span>;
-}
-
-function PowerChart({ charger, home, refreshAt }) {
-  const [plotRef, width] = usePlotWidth();
-  const [hours, setHours] = useState(1);
-  const series = useResource(() => api(`/operations/power?chargerId=${encodeURIComponent(charger.id)}&hours=${hours}`), [charger.id, hours]);
-  useEffect(() => { series.reload(); }, [refreshAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const points = series.data?.samples || [];
-  const max = Math.max(1, ...points.map(p => Number(p.kw)));
-  const start = points.length ? Date.parse(points[0].at) : 0;
-  const end = points.length ? Date.parse(points.at(-1).at) : 1;
-  const x = p => 48 + (Date.parse(p.at) - start) / Math.max(1, end - start) * (width - 64);
-  const y = p => 180 - Number(p.kw) / max * 145;
-  const segments = [];
-  for (const p of points) {
-    if (!segments.length || Date.parse(p.at) - Date.parse(segments.at(-1).at(-1).at) > home.load.config.chargerStaleAfterS * 1000) segments.push([]);
-    segments.at(-1).push(p);
-  }
-  return <section className="panel ops-chart" aria-label="Charger power graph">
-    <div className="panel-head"><div><h2>Measured charger power</h2><p className="hint">{charger.id}, {home.timezone}</p></div>
-      <div className="seg" role="group" aria-label="Power graph period">{[1, 6, 24].map(h => <button key={h} className={`seg-btn${hours === h ? ' seg-on' : ''}`} aria-pressed={hours === h} onClick={() => setHours(h)}>{h} h</button>)}</div>
-    </div>
-    {series.error && <ErrorBox error={series.error} retry={series.reload} />}
-    {!series.data && series.loading ? <Loading what="power history" /> : points.length === 0 ? <Empty title="No recorded power readings in this period">Fresh readings are saved while the server runs. They appear here after the next refresh.</Empty> : <>
-      <svg ref={plotRef} className="ops-line-chart" viewBox={`0 0 ${width} 215`} role="img" aria-label={`${charger.id} measured power, ${points.length} recorded points, maximum ${fmtKw(max)} kW`}>
-        {[0, 0.5, 1].map(n => <g key={n}><line x1="48" x2={width - 16} y1={180 - n * 145} y2={180 - n * 145} className="ops-axis" /><text x="40" y={184 - n * 145} textAnchor="end">{fmtKw(max * n)}</text></g>)}
-        <text x="48" y="18">kW</text>
-        {segments.map((segment, i) => <g key={i}><polyline className="ops-power-line" points={segment.map(p => `${x(p)},${y(p)}`).join(' ')} />{segment.length === 1 && <circle cx={x(segment[0])} cy={y(segment[0])} r="4" className="ops-power-point" />}</g>)}
-        <text x="48" y="205">{time(points[0].at, home.timezone)}</text><text x={width - 16} y="205" textAnchor="end">{time(points.at(-1).at, home.timezone)}</text>
-      </svg>
-      <p className="hint">Measured power, not the charging limit. A gap means no reading.</p>
-      <details className="ops-data"><summary>View power readings ({points.length})</summary><div className="table-wrap"><table className="table"><thead><tr><th scope="col">Measured at</th><th scope="col">kW</th></tr></thead><tbody>{points.slice().reverse().map(p => <tr key={p.at}><td>{fmtDateTime(p.at)}</td><td>{fmtKw(p.kw)}</td></tr>)}</tbody></table></div></details>
-    </>}
-  </section>;
-}
-
-function EnergyChart({ days, today }) {
-  const [plotRef, width] = usePlotWidth();
-  const zone = 'Asia/Kuala_Lumpur';
-  const series = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(Date.parse(today) - (6 - i) * 86400_000);
-    const key = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(date);
-    return { day: key, kwh: days.find(d => d.day === key)?.kwh || 0 };
-  });
-  const max = Math.max(1, ...series.map(d => d.kwh));
-  const total = series.reduce((sum, d) => sum + d.kwh, 0);
-  const barStep = (width - 60) / 7;
-  return <section className="panel ops-chart" aria-label="Weekly charging energy graph">
-    <div className="panel-head"><div><h2>Energy over seven days</h2><p className="hint">All visible homes, {zone}</p></div><p className="ops-energy-total">{fmtKwh(total)} <span>kWh</span></p></div>
-    {total === 0 ? <Empty title="No charging energy recorded this week" /> : <svg ref={plotRef} className="ops-line-chart" viewBox={`0 0 ${width} 215`} role="img" aria-label={`Seven-day session energy: ${fmtKwh(total)} kWh`}>
-      {[0, 0.5, 1].map(n => <g key={n}><line x1="48" x2={width - 12} y1={180 - n * 145} y2={180 - n * 145} className="ops-axis" /><text x="40" y={184 - n * 145} textAnchor="end">{fmtKwh(max * n)}</text></g>)}
-      {series.map((d, i) => <g key={d.day}><rect className="ops-energy-bar" x={48 + (i + 0.2) * barStep} y={180 - d.kwh / max * 145} width={barStep * 0.6} height={d.kwh / max * 145}><title>{d.day}: {fmtKwh(d.kwh)} kWh</title></rect><text x={48 + (i + 0.5) * barStep} y="205" textAnchor="middle">{d.day.slice(5)}</text></g>)}
-    </svg>}
-    <p className="hint">Counted on the day each session started.</p>
-    <details className="ops-data"><summary>View daily energy</summary><ul>{series.map(d => <li key={d.day}><span>{d.day}</span><strong>{fmtKwh(d.kwh)} kWh</strong></li>)}</ul></details>
-  </section>;
-}
-
-function Meter({ charger, home }) {
-  const m = charger.meter;
-  const age = Date.now() - Date.parse(charger.powerAt || '');
-  const fresh = charger.connectionState === 'connected' && Number.isFinite(age) && age <= home.load.config.chargerStaleAfterS * 1000;
-  const raw = home.load.status.reading;
-  const staleGrid = raw && Date.now() - Date.parse(raw.at) > home.load.config.staleAfterMin * 60_000;
-  const amps = charger.maxKw * 1000 / (230 * (charger.phases || 3));
-  return <section className="panel" aria-label="Meter readings">
-    <div className="panel-head"><h2>Meter readings</h2><a href={`#/chargers/${encodeURIComponent(charger.id)}`}>Open {charger.id}</a></div>
-    <div className="ops-meter-grid">
-      <div><p className="limit-label">Charger power</p><p className="ops-meter-number">{charger.powerAt ? fmtKw(charger.kw) : '-'} <span>kW</span></p><p className={fresh ? 'quiet' : 'ops-warning'}>{fresh ? 'Recent reading' : charger.powerAt ? 'Last known reading; not live' : 'No power reading yet'}{charger.powerAt && ` · ${fmtAgo(charger.powerAt)}`}</p></div>
-      <div><p className="limit-label">Grid import at the home</p><p className="ops-meter-number">{raw ? fmtKw(raw.kw) : '-'} <span>kW</span></p><p className={staleGrid ? 'ops-warning' : 'quiet'}>{raw ? `${staleGrid ? 'Old reading' : 'Measured'} ${fmtAgo(raw.at)} · negative means export` : 'No building-meter reading supplied'}</p></div>
-      <div><p className="limit-label">Energy register</p><p className="ops-meter-number">{fmtKwh(m?.total?.energy_kwh)} <span>kWh</span></p><p className="quiet">Cumulative charger meter, not session energy</p></div>
-    </div>
-    {!m ? <p className="quiet">Voltage and current appear when the charger sends MeterValues.</p> : <>
-      <p className="hint">Measured {fmtAgo(m.at)}.</p>
-      <div className="ops-phase-grid">{(Object.keys(m.phases || {}).length ? Object.entries(m.phases) : [['Total', m.total || {}]]).map(([phase, values]) => <div key={phase} className="ops-phase">
-        <h3>{phase}</h3><dl><div><dt>Voltage</dt><dd>{values.voltage == null ? 'Not reported' : `${fmtKw(values.voltage)} V`}</dd></div><div><dt>Current</dt><dd>{values.current == null ? 'Not reported' : `${fmtKw(values.current)} A`}</dd></div></dl>
-        {values.current != null && <><label className="hint" htmlFor={`phase-meter-${phase}`}>Current against configured {fmtKw(amps)} A circuit limit</label><meter id={`phase-meter-${phase}`} min="0" max={amps} value={values.current}>{fmtKw(values.current)} A</meter>{values.current > amps && <p className="ops-warning">Above configured circuit limit</p>}</>}
-      </div>)}</div>
-    </>}
-    <a href={`#/homes/${home.id}/load`}>View site sharing and its accepted limits</a>
-  </section>;
 }
 
 function ChargerList({ data, filter, setFilter, search, setSearch, homeId, setHomeId }) {
@@ -223,13 +141,10 @@ export default function Operations({ user, view = 'overview' }) {
   const [filter, setFilter] = useState(queryState);
   const [search, setSearch] = useState('');
   const [homeId, setHomeId] = useState('');
-  const [selected, setSelected] = useState('');
   useEffect(() => { const timer = setInterval(operations.reload, 15_000); return () => clearInterval(timer); }, [operations.reload]);
   useEffect(() => setFilter(queryState), [queryState]);
   if (!operations.data) return operations.error ? <ErrorBox error={operations.error} retry={operations.reload} /> : <Loading what="operations" />;
   const d = operations.data;
-  const c = d.chargers.find(c => c.id === selected) || d.chargers[0];
-  const h = c && d.homes.find(h => h.id === c.homeId);
   const title = view === 'chargers' ? 'All chargers' : view === 'alerts' ? 'Alerts' : 'Operations overview';
   return <div className="stack-lg">
     <div className="page-head"><div><h1>{title}</h1><p className="quiet">{count(d.homes.length, 'home')} and {count(d.chargers.length, 'charger')}, updated {fmtAgo(d.at)}</p></div><button className="btn" disabled={operations.loading} onClick={operations.reload}>Refresh operations</button></div>
@@ -247,9 +162,6 @@ export default function Operations({ user, view = 'overview' }) {
       </div>
       <HomesNow data={d} />
       <div className="ops-totals"><div><span>Recent reported power</span><strong>{d.power.reporting ? fmtKw(d.power.kw) : '-'} <small>kW</small></strong><span className="hint">{d.power.reporting} / {d.power.total} chargers reporting recent power</span></div><div><span>Energy today</span><strong>{fmtKwh(d.totals.today_kwh)} <small>kWh</small></strong></div><div><span>Active sessions</span><strong>{d.totals.active}</strong><span className="hint">{d.totals.today_sessions} started today</span></div></div>
-      {c && <div className="ops-picker"><Field label="Charger for graph and meter">{id => <select id={id} value={c.id} onChange={e => setSelected(e.target.value)}>{d.chargers.map(c => <option key={c.id} value={c.id}>{d.homes.find(h => h.id === c.homeId)?.name} · {c.name || c.id} ({c.id})</option>)}</select>}</Field><State state={c.state} /></div>}
-      <div className="ops-graphs">{c ? <PowerChart charger={c} home={h} refreshAt={d.at} /> : <section className="panel"><Empty title="Add a charger to start collecting power history"><a href="#/homes">Open homes</a></Empty></section>}<EnergyChart days={d.energy} today={d.at} /></div>
-      {c && <Meter charger={c} home={h} />}
     </>}
   </div>;
 }

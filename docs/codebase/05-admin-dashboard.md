@@ -231,6 +231,8 @@ On mount of a session: `GET /api/me` (`App.jsx:171`), opens the socket (`hooks.j
 
 ![overview](../images/web/overview.png)
 
+**Changed 1 Dec 2026:** the charger picker, "Measured charger power", "Energy over seven days" and "Meter readings" are no longer on the overview. The power graph and meter moved to each home's Energy tab (`frontend/src/pages/home/ChargerPower.jsx`, shown to accounts with `operations.view`); the seven-day fleet chart was dropped because the Energy tab already charts that home's energy per day. The rows below about those parts now describe the Energy tab.
+
 Needs `operations.view`. Data loaded:
 
 | API call | When | Backend |
